@@ -41,8 +41,10 @@ profile or a setting, quit.
 - **Scan**: one big button per profile, the default first; the scanner each
   uses and whether it's ready (feeder loaded?); the last scans, each with
   Open and Show in folder.
-- **Scanners**: found on the network, with **Add**; added ones, with name,
-  default, remove.
+- **Scanners** (built): the added ones, each asked then and there whether
+  it is still the one added, with rename, make default, remove, and accept a
+  changed identity; those found on the network, each with **Add** and its
+  announced name to edit; **Add by address**.
 - **Profiles**: Document, Image and the person's own; edit, new, delete.
 - **Settings**: keep open or idle time; the scans folder; Tesseract found or
   not; updates (version, last check, Update now).

@@ -1,13 +1,20 @@
 package muxer_test
 
 import (
+	"context"
 	"encoding/base64"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,7 +22,12 @@ import (
 	"github.com/jroedel/scanner/app/sdk/muxer"
 	"github.com/jroedel/scanner/app/sdk/page"
 	"github.com/jroedel/scanner/app/sdk/presence"
+	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
+	"github.com/jroedel/scanner/business/domain/scanner/stores/scannerfile"
 	"github.com/jroedel/scanner/business/domain/update/updatebus"
+	"github.com/jroedel/scanner/foundation/escl"
+	"github.com/jroedel/scanner/foundation/escl/escltest"
+	"github.com/jroedel/scanner/foundation/mdns"
 )
 
 const host = "127.0.0.1:7470"
@@ -25,6 +37,34 @@ type fixture struct {
 	sessions *mid.Sessions
 	keys     mid.Keys
 	quit     chan struct{}
+	network  *network
+	config   string // the fixture's own config.toml, where scanners are kept
+}
+
+// network is a fake mDNS: what it is told is announced.
+type network struct {
+	mu       sync.Mutex
+	services []mdns.Service
+}
+
+func (n *network) Browse(_ context.Context, service string) ([]mdns.Service, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	var out []mdns.Service
+	for _, s := range n.services {
+		if s.Type == service {
+			out = append(out, s)
+		}
+	}
+
+	return out, nil
+}
+
+func (n *network) announce(services ...mdns.Service) {
+	n.mu.Lock()
+	n.services = append(n.services, services...)
+	n.mu.Unlock()
 }
 
 // setup is the whole program's pages, in temporary folders of the test's
@@ -46,6 +86,10 @@ func setup(t *testing.T) *fixture {
 
 	quit := make(chan struct{}, 1)
 
+	n := &network{}
+	config := filepath.Join(t.TempDir(), "config.toml")
+	scanners := scannerbus.New(scannerbus.Config{Store: scannerfile.New(config), Finder: n, ESCL: &escl.Client{}})
+
 	h, err := muxer.New(muxer.Config{
 		Log:        log,
 		Version:    "v0.0.0-test",
@@ -59,12 +103,13 @@ func setup(t *testing.T) *fixture {
 		CloseAfter: 2 * time.Hour,
 		Updates:    updatebus.New(updatebus.Config{Version: "v0.0.0-test", Data: t.TempDir()}),
 		Context:    t.Context(),
+		Scanners:   scanners,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	return &fixture{h: h, sessions: sessions, keys: keys, quit: quit}
+	return &fixture{h: h, sessions: sessions, keys: keys, quit: quit, network: n, config: config}
 }
 
 type req struct {
@@ -163,6 +208,16 @@ func TestTheGates(t *testing.T) {
 		{"update now with no session", req{method: "POST", path: "/settings/update", site: "same-origin", origin: "http://" + host}, http.StatusUnauthorized},
 		{"forgetting refused versions from another website", req{method: "POST", path: "/settings/update/forget", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
 		{"the update status without the session", req{method: "GET", path: "/settings/update/status"}, http.StatusUnauthorized},
+		{"scanners with the session", req{method: "GET", path: "/scanners", session: true}, http.StatusOK},
+		{"scanners without it", req{method: "GET", path: "/scanners"}, http.StatusUnauthorized},
+		{"scanners, rebound name", req{method: "GET", path: "/scanners", host: "evil.example:7470", session: true}, http.StatusMisdirectedRequest},
+		{"adding a scanner from another website", req{method: "POST", path: "/scanners", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"adding a scanner without the session", req{method: "POST", path: "/scanners", site: "same-origin", origin: "http://" + host, form: f.token()}, http.StatusUnauthorized},
+		{"adding by address from another website", req{method: "POST", path: "/scanners/address", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"removing a scanner from another website", req{method: "POST", path: "/scanners/x/remove", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"removing a scanner without the form token", req{method: "POST", path: "/scanners/x/remove", session: true, site: "same-origin", origin: "http://" + host, form: url.Values{}}, http.StatusForbidden},
+		{"trusting a certificate from another website", req{method: "POST", path: "/scanners/x/trust", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"removing a scanner that isn't there", req{method: "POST", path: "/scanners/nowhere/remove", session: true, site: "same-origin", origin: "http://" + host, form: f.token()}, http.StatusNotFound},
 	}
 
 	for _, c := range cases {
@@ -322,5 +377,158 @@ func TestSettingsSaysWhenItClosesAndWhetherItUpdates(t *testing.T) {
 
 	if page := f.get(t, "/settings/update/status"); !strings.Contains(page, `"state":"idle"`) || !strings.Contains(page, "development build") {
 		t.Errorf("the status for the script: %s", page)
+	}
+}
+
+// announce is how fake scanner srv announces itself on the fake network.
+func announce(t *testing.T, srv *escltest.Server, service, instance string) mdns.Service {
+	t.Helper()
+
+	u, err := url.Parse(srv.Server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	port, _ := strconv.Atoi(u.Port())
+
+	return mdns.Service{
+		Instance: instance, Type: service, Host: "scanner-a.local", Port: port,
+		Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1")},
+		TXT:   map[string]string{"rs": "eSCL", "ty": escltest.Model, "uuid": escltest.UUID},
+	}
+}
+
+// A scanner found on the network is added from the page, shows on the Scan
+// page, is renamed and removed -- all through the pages, as a person would.
+func TestAddingAScannerFoundOnTheNetwork(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+
+	srv := escltest.NewTLS()
+	defer srv.Close()
+
+	f.network.announce(announce(t, srv, scannerbus.ServiceHTTPS, "Scanner A [00E5C1]"))
+
+	page := f.get(t, "/scanners")
+	if !strings.Contains(page, "No scanner added yet") || !strings.Contains(page, "Scanner A [00E5C1]") || !strings.Contains(page, "secure connection") {
+		t.Fatalf("the page before adding:\n%s", page)
+	}
+
+	if home := f.get(t, "/"); !strings.Contains(home, `href="/scanners">Add a scanner`) {
+		t.Errorf("the Scan page with no scanner doesn't send the person to add one:\n%s", home)
+	}
+
+	w := f.post(t, "/scanners", url.Values{"url": {srv.URL}, "uuid": {escltest.UUID}, "found": {"Scanner A [00E5C1]"}, "name": {"Front office"}})
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/scanners?saved=added" {
+		t.Fatalf("adding: %d %s\n%s", w.Code, w.Header().Get("Location"), w.Body)
+	}
+
+	page = f.get(t, "/scanners?saved=added")
+	for _, want := range []string{"The scanner was added.", "Front office", "Default", escltest.Model} {
+		if !strings.Contains(page, want) {
+			t.Errorf("after adding, the page doesn't say %q", want)
+		}
+	}
+
+	if strings.Contains(page, `name="found" value="Scanner A [00E5C1]"`) {
+		t.Error("the scanner just added is still offered for adding")
+	}
+
+	if home := f.get(t, "/"); !strings.Contains(home, "Front office") {
+		t.Errorf("the Scan page doesn't list the scanner added:\n%s", home)
+	}
+
+	if w := f.post(t, "/scanners/"+escltest.UUID+"/rename", url.Values{"name": {""}}); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "Give the scanner a name.") {
+		t.Errorf("renaming to nothing: %d", w.Code)
+	}
+
+	if w := f.post(t, "/scanners/"+escltest.UUID+"/rename", url.Values{"name": {"Back office"}}); w.Code != http.StatusSeeOther {
+		t.Errorf("renaming: %d\n%s", w.Code, w.Body)
+	}
+
+	if w := f.post(t, "/scanners/"+escltest.UUID+"/remove", url.Values{}); w.Code != http.StatusSeeOther {
+		t.Errorf("removing: %d\n%s", w.Code, w.Body)
+	}
+
+	if page := f.get(t, "/scanners"); !strings.Contains(page, "No scanner added yet") {
+		t.Error("the scanner is still there after Remove")
+	}
+
+	for _, r := range srv.Requests() {
+		if !strings.HasPrefix(r, "GET ") {
+			t.Errorf("the scanner was sent %s", r)
+		}
+	}
+}
+
+// By address: HTTPS is tried first, and a scanner that offers only HTTP is
+// added over HTTP and says so. Nothing at the address is said plainly, and
+// the address is kept for typing again.
+func TestAddingAScannerByAddress(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+
+	plain := escltest.New()
+	defer plain.Close()
+
+	address := strings.TrimPrefix(plain.Server.URL, "http://")
+
+	if w := f.post(t, "/scanners/address", url.Values{"address": {address}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("adding by address: %d\n%s", w.Code, w.Body)
+	}
+
+	if page := f.get(t, "/scanners"); !strings.Contains(page, escltest.Model) || !strings.Contains(page, "offers no secure connection") {
+		t.Errorf("an HTTP-only scanner doesn't say so:\n%s", page)
+	}
+
+	gone := escltest.New()
+	gone.Close()
+
+	gonePlace := strings.TrimPrefix(gone.Server.URL, "http://")
+
+	w := f.post(t, "/scanners/address", url.Values{"address": {gonePlace}})
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "can&#39;t be reached") || !strings.Contains(w.Body.String(), `value="`+gonePlace+`"`) {
+		t.Errorf("nothing at the address: %d\n%s", w.Code, w.Body)
+	}
+}
+
+// A scanner whose certificate changed is shown with both fingerprints, and
+// accepted only when the button is pressed.
+func TestAChangedCertificateIsShownAndAccepted(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+
+	srv := escltest.NewTLS()
+	defer srv.Close()
+
+	f.network.announce(announce(t, srv, scannerbus.ServiceHTTPS, "Scanner A"))
+
+	if w := f.post(t, "/scanners", url.Values{"url": {srv.URL}, "uuid": {escltest.UUID}, "found": {"Scanner A"}, "name": {"Scanner A"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("adding: %d\n%s", w.Code, w.Body)
+	}
+
+	// As if the scanner had been reset since it was added.
+	cfg, _ := os.ReadFile(f.config)
+	pin := regexp.MustCompile(`pin = "([0-9a-f]{64})"`).FindSubmatch(cfg)
+	if pin == nil {
+		t.Fatalf("no pin in the config:\n%s", cfg)
+	}
+	os.WriteFile(f.config, []byte(strings.Replace(string(cfg), string(pin[1]), strings.Repeat("0", 64), 1)), 0o600)
+
+	page := f.get(t, "/scanners")
+	if !strings.Contains(page, "This scanner's identity changed") || !strings.Contains(page, "0000 0000 0000 … 0000 0000 0000") ||
+		!strings.Contains(page, "Accept the new identity") {
+		t.Fatalf("the changed certificate isn't shown:\n%s", page)
+	}
+
+	if w := f.post(t, "/scanners/"+escltest.UUID+"/trust", url.Values{}); w.Code != http.StatusSeeOther {
+		t.Fatalf("accepting: %d\n%s", w.Code, w.Body)
+	}
+
+	if page := f.get(t, "/scanners?saved=trusted"); strings.Contains(page, "identity changed") || !strings.Contains(page, "new identity was accepted") {
+		t.Errorf("after accepting:\n%s", page)
 	}
 }

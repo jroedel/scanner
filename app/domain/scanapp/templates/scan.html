@@ -1,7 +1,21 @@
 {{define "title"}}Scanner{{end}}
 {{define "content"}}
 <h1>Scan</h1>
-<p>Scanner is installed, and keeps itself up to date.</p>
-<p class="hint">It can't scan yet: finding the scanners on the network and adding them is the next part to arrive, and it will appear here by itself when it does.</p>
-<p><a class="button quiet" href="/settings">Settings</a></p>
+{{with .Data}}
+{{if .Error}}<p class="notice" role="alert">{{.Error}}</p>{{end}}
+{{if .Scanners}}
+{{range .Scanners}}
+<section class="card">
+<h3>{{.Name}}{{if .Default}} <span class="tag">Default</span>{{end}}</h3>
+<p class="hint">{{.Model}}</p>
+</section>
+{{end}}
+<p class="hint">Scanning from here is the next part to arrive; it will appear on this page by itself when it does.</p>
+<p><a class="button quiet" href="/scanners">Scanners</a></p>
+{{else}}
+<p>No scanner added yet.</p>
+<p><a class="button" href="/scanners">Add a scanner</a></p>
+<p class="hint">Scanner finds the scanners on this network by itself; you choose which to add.</p>
+{{end}}
+{{end}}
 {{end}}

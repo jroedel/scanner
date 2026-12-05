@@ -18,7 +18,12 @@ WSD (doc 11).
 
 By its **UUID**, not its address: DHCP moves addresses. Each start, and
 before each scan, the added scanner is looked up by UUID; its last address is
-the fallback.
+the fallback. The UUID comes from its mDNS announcement or its capabilities;
+many scanners give it in only one of the two (a Brother MFC-J985DW gives none
+in its capabilities), and one added by address may give neither. So each
+scanner has an ID of its own, its UUID when known, and one without a UUID is
+reached at the address it was added with. A scanner is followed to a new
+address only in the scheme it was added with (see "Its certificate").
 
 ## Adding one
 
@@ -32,8 +37,15 @@ speaks eSCL.
 Printers serve eSCL over HTTPS with self-signed certificates. The
 certificate is **pinned when the scanner is added** (trust on first use) and
 a change is shown, not silently accepted: "This scanner's identity changed.
-If it was replaced or reset, accept the new one." Plain HTTP when it only
-offers that.
+If it was replaced or reset, accept the new one", with the remembered and the
+new fingerprints side by side. Plain HTTP only when it offers nothing else,
+and the Scanners page says so.
+
+**HTTPS first, HTTP the fallback** (Jeff, 5 Dec 2026). A scanner that
+announces both is added over HTTPS; added by address, HTTPS is tried first.
+The choice is made once, when it is added: a scanner added over HTTPS is
+never moved to HTTP later because HTTPS stopped answering, which is what
+someone answering in its place would arrange.
 
 ## Status
 
@@ -42,6 +54,7 @@ From `ScannerStatus`: ready, busy, asleep, unreachable, and the feeder
 
 ## Open questions
 
-1. HTTPS first when a scanner offers both?
+1. ~~HTTPS first when a scanner offers both?~~ **Yes, HTTP only as the
+   fallback** (Jeff, 5 Dec 2026); see "Its certificate".
 2. Remove a scanner that hasn't been seen for months, or keep it?
 3. One default scanner, or a scanner per profile (doc 06)?

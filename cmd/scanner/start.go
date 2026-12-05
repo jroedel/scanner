@@ -199,6 +199,7 @@ func start(opt options, stdout, stderr io.Writer) (*relaunch, error) {
 		CloseAfter: cfg.CloseAfter.Duration,
 		Updates:    updates,
 		Context:    ctx,
+		Scanners:   scanners,
 	})
 	if err != nil {
 		ln.Close()
