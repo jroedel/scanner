@@ -1,0 +1,40 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(scanimage*)",
+      "Bash(simple-scan*)",
+      "Bash(xsane*)",
+      "Bash(naps2*)",
+      "Bash(curl *ScanJobs*)",
+      "Bash(curl *scanjobs*)",
+      "Bash(wget *ScanJobs*)",
+      "Bash(gh secret *)",
+      "Bash(gh variable *)",
+      "Bash(gh pr merge*)",
+      "Bash(gh workflow run*)",
+      "Bash(gh release *)",
+      "Bash(git tag*)",
+      "Bash(git push * v*.*.*)",
+      "Bash(git push * refs/tags/*)",
+      "Bash(git push --tags*)",
+      "Bash(git push * --tags*)",
+      "Bash(git push origin main*)",
+      "Bash(git push * main)",
+      "Bash(git push * HEAD:main*)",
+      "Bash(make release-keygen*)",
+      "Bash(make release-public-key*)",
+      "Bash(make release-send-secret*)",
+      "Bash(make release-status*)",
+      "Bash(go run ./scripts/releasekey*)",
+      "Bash(go run scripts/releasekey*)",
+      "Read(./secrets.env)",
+      "Read(./secrets.env.tmp)",
+      "Read(~/.config/scanner/**)",
+      "Edit(~/.config/scanner/**)",
+      "Read(~/.local/share/scanner/**)",
+      "Edit(~/.local/share/scanner/**)",
+      "Read(~/Documents/Scans/**)",
+      "Edit(~/Documents/Scans/**)"
+    ]
+  }
+}

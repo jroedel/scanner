@@ -1,0 +1,8 @@
+# The project's secrets (the release signing key's private half). Never committed.
+secrets.env
+secrets.env.tmp
+# Build output
+bin/
+dist/
+# A development config and its folders
+local/

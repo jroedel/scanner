@@ -1,0 +1,52 @@
+# 03 — The local web app
+
+Status: outline. Follows reconcile-checks' doc 03 (opening it, only one at a
+time, the port, security of a server on localhost); only what differs is
+written here.
+
+## Opening it
+
+From its icon in Ubuntu's app list (doc 08), or `scanner` in a terminal. It
+starts its server and opens the default browser at it. A second start hands
+over to the running copy, which opens a fresh tab (reconcile-checks' launch
+key and `/launch`).
+
+## When it closes (Jeff, 5 Dec 2026)
+
+A setting, with two choices:
+
+- **Keep it open**: it runs until Quit or logout. Needed for "start when
+  paper is loaded" (doc 05).
+- **Close after an idle time**: default **2 hours**, configurable.
+
+Unlike reconcile-checks, **closing the page doesn't close the program**.
+Idle means: no scan, and no request from a page, for that long. Never while a
+scan is running or a file is being made. When the page loses its server it
+says so plainly: "Scanner has closed. Open it again from its icon."
+
+To decide: start at login (an autostart entry) when "keep it open" is chosen?
+
+## The port and security
+
+As reconcile-checks: a fixed port by default, any free one if taken;
+`127.0.0.1` only; the launch secret traded for a cookie; the `Host` check;
+writes only from our own pages; a strict CSP with nothing from the internet.
+Here the writes are: start or cancel a scan, add or remove a scanner, save a
+profile or a setting, quit.
+
+## The screens (to write)
+
+- **Scan**: one big button per profile, the default first; the scanner each
+  uses and whether it's ready (feeder loaded?); the last scans, each with
+  Open and Show in folder.
+- **Scanners**: found on the network, with **Add**; added ones, with name,
+  default, remove.
+- **Profiles**: Document, Image and the person's own; edit, new, delete.
+- **Settings**: keep open or idle time; the scans folder; Tesseract found or
+  not; updates (version, last check, Update now).
+
+## Open questions
+
+1. Autostart at login when "keep it open" is chosen?
+2. A desktop notification when a scan finishes (the page may be closed)?
+3. Does "idle" count a page just left open on screen?
