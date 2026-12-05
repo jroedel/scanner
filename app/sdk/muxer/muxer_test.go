@@ -217,6 +217,8 @@ func TestTheGates(t *testing.T) {
 		{"removing a scanner from another website", req{method: "POST", path: "/scanners/x/remove", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
 		{"removing a scanner without the form token", req{method: "POST", path: "/scanners/x/remove", session: true, site: "same-origin", origin: "http://" + host, form: url.Values{}}, http.StatusForbidden},
 		{"trusting a certificate from another website", req{method: "POST", path: "/scanners/x/trust", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"the scanners' status with the session", req{method: "GET", path: "/scan/status", session: true}, http.StatusOK},
+		{"the scanners' status without it", req{method: "GET", path: "/scan/status"}, http.StatusUnauthorized},
 		{"removing a scanner that isn't there", req{method: "POST", path: "/scanners/nowhere/remove", session: true, site: "same-origin", origin: "http://" + host, form: f.token()}, http.StatusNotFound},
 	}
 
@@ -530,5 +532,35 @@ func TestAChangedCertificateIsShownAndAccepted(t *testing.T) {
 
 	if page := f.get(t, "/scanners?saved=trusted"); strings.Contains(page, "identity changed") || !strings.Contains(page, "new identity was accepted") {
 		t.Errorf("after accepting:\n%s", page)
+	}
+}
+
+// The Scan page says whether each scanner is ready and what is in its
+// feeder, and its script's JSON says the same.
+func TestTheScanPageSaysWhetherEachScannerIsReady(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+
+	srv := escltest.NewTLS()
+	defer srv.Close()
+	srv.SetADF("ScannerAdfLoaded")
+
+	if w := f.post(t, "/scanners", url.Values{"url": {srv.URL}, "uuid": {escltest.UUID}, "found": {"Scanner A"}, "name": {"Front office"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("adding: %d\n%s", w.Code, w.Body)
+	}
+
+	home := f.get(t, "/")
+	for _, want := range []string{`data-readiness="ready"`, "Ready.", "Paper is in the feeder.", "status.mjs"} {
+		if !strings.Contains(home, want) {
+			t.Errorf("the Scan page doesn't have %q:\n%s", want, home)
+		}
+	}
+
+	srv.Sleep(true)
+
+	status := f.get(t, "/scan/status")
+	if !strings.Contains(status, `"readiness":"asleep"`) || !strings.Contains(status, `"id":"`+escltest.UUID+`"`) {
+		t.Errorf("the status for the script, with the scanner asleep: %s", status)
 	}
 }

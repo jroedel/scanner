@@ -350,3 +350,17 @@ a[aria-current="page"] { font-weight: 700; color: var(--ink); text-decoration: n
 	clip-path: inset(50%);
 	white-space: nowrap;
 }
+
+/* A scanner's readiness on the Scan page: a dot before the words, green
+   when it is ready, amber when it needs a moment, red when a person must do
+   something (docs/04-scanners.md, "Status"). The words say it all; the dot
+   is for a glance from across the room. */
+.status { margin-bottom: 0.25rem; }
+.status::before { content: "●"; margin-right: 0.45rem; color: var(--muted); }
+.status[data-readiness="ready"]::before { color: var(--money-in); }
+.status[data-readiness="busy"]::before,
+.status[data-readiness="asleep"]::before { color: var(--warn-line); }
+.status[data-readiness="unreachable"]::before,
+.status[data-readiness="stopped"]::before,
+.status[data-readiness="changed"]::before { color: var(--money-out); }
+.feeder[hidden] { display: none; }

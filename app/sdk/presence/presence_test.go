@@ -108,6 +108,25 @@ func TestTouchesCountsEveryRequestButThePagesConnection(t *testing.T) {
 	}
 }
 
+// A path a page asks on a timer, such as the Scan page's status, doesn't
+// keep the program open either.
+func TestIgnoredPathsDontCount(t *testing.T) {
+	tr, c := tracker(2 * time.Hour)
+	tr.Ignore("/scan/status")
+	h := tr.Touches(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+
+	c.t = c.t.Add(3 * time.Hour)
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/scan/status", nil))
+	if !tr.Idle() {
+		t.Fatal("the page's status poll counted as a request")
+	}
+
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if tr.Idle() {
+		t.Fatal("a page's request did not count")
+	}
+}
+
 func TestWaitReturnsWhenContextEnds(t *testing.T) {
 	tr, _ := tracker(0)
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/business/domain/scanner/stores/scannerfile"
@@ -373,5 +374,91 @@ func TestFoundSaysWhatIsAlreadyAdded(t *testing.T) {
 	got, err := s.bus.Found(t.Context())
 	if err != nil || len(got) != 1 || got[0].Added != a.ID {
 		t.Errorf("found %+v, %v; want it marked as %s", got, err, a.ID)
+	}
+}
+
+// What the Scan page shows, for each state a scanner can be in.
+func TestStatusInEachState(t *testing.T) {
+	s := newSetup(t)
+
+	srv := escltest.NewTLS()
+	defer srv.Close()
+
+	a, err := s.bus.Add(t.Context(), scannerbus.Found{Name: "A", URL: srv.URL}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		state, adf string
+		asleep     bool
+		want       scannerbus.Readiness
+		feeder     scannerbus.Feeder
+	}{
+		{"Idle", "ScannerAdfLoaded", false, scannerbus.Ready, scannerbus.FeederLoaded},
+		{"Idle", "ScannerAdfEmpty", false, scannerbus.Ready, scannerbus.FeederEmpty},
+		{"Processing", "", false, scannerbus.Busy, scannerbus.FeederUnknown},
+		{"Stopped", "ScannerAdfJam", false, scannerbus.Stopped, scannerbus.FeederJam},
+		{"Idle", "", true, scannerbus.Asleep, scannerbus.FeederUnknown},
+	}
+
+	for _, c := range cases {
+		srv.SetState(c.state)
+		srv.SetADF(c.adf)
+		srv.Sleep(c.asleep)
+
+		got := s.bus.Status(t.Context(), a)
+		if got.Readiness != c.want || got.Feeder != c.feeder || got.Words == "" {
+			t.Errorf("%s / %q / asleep %v: %+v, want %s and feeder %q", c.state, c.adf, c.asleep, got, c.want, c.feeder)
+		}
+	}
+
+	if got := s.bus.Status(t.Context(), scannerbus.Scanner{URL: a.URL, Pin: strings.Repeat("0", 64)}); got.Readiness != scannerbus.Changed {
+		t.Errorf("with another certificate: %+v", got)
+	}
+}
+
+// A scanner gone from its address is looked for by its UUID and asked
+// where it is now, at most once a minute; one that is nowhere is said to be
+// unreachable.
+func TestStatusFollowsAScannerThatMoved(t *testing.T) {
+	s := newSetup(t)
+
+	now := time.Unix(1_700_000_000, 0)
+	s.bus = scannerbus.New(scannerbus.Config{
+		Store: scannerfile.New(s.config), Finder: s.net, ESCL: &escl.Client{},
+		Now: func() time.Time { return now },
+	})
+
+	first := escltest.NewTLS()
+	moved := escltest.NewTLS()
+	defer moved.Close()
+
+	a, err := s.bus.Add(t.Context(), scannerbus.Found{Name: "A", URL: first.URL, UUID: escltest.UUID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first.Close()
+
+	if got := s.bus.Status(t.Context(), a); got.Readiness != scannerbus.Unreachable {
+		t.Errorf("gone, and announced nowhere: %+v", got)
+	}
+
+	s.net.set(announce(t, moved, scannerbus.ServiceHTTPS, "A", escltest.UUID))
+
+	// Ten seconds later, as the Scan page asks: not looked for again yet.
+	now = now.Add(10 * time.Second)
+	if got := s.bus.Status(t.Context(), a); got.Readiness != scannerbus.Unreachable {
+		t.Errorf("looked for again within the minute: %+v", got)
+	}
+
+	now = now.Add(time.Minute)
+	if got := s.bus.Status(t.Context(), a); got.Readiness != scannerbus.Ready {
+		t.Errorf("gone, and announced elsewhere, a minute on: %+v", got)
+	}
+
+	if now, _ := s.bus.Scanner(a.ID); now.URL != moved.URL {
+		t.Errorf("its new address wasn't kept: %s", now.URL)
 	}
 }

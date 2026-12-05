@@ -40,7 +40,9 @@ profile or a setting, quit.
 
 - **Scan**: one big button per profile, the default first; the scanner each
   uses and whether it's ready (feeder loaded?); the last scans, each with
-  Open and Show in folder.
+  Open and Show in folder. Built so far: each scanner added, the default
+  first, with whether it is ready and what is in its feeder, kept current by
+  the page's script (doc 04, "Status").
 - **Scanners** (built): the added ones, each asked then and there whether
   it is still the one added, with rename, make default, remove, and accept a
   changed identity; those found on the network, each with **Add** and its
