@@ -204,6 +204,42 @@ tidy: ## Tidy go.mod
 	$(GO) mod tidy
 
 # ---------------------------------------------------------------------------
+# Keeping up with GitHub. main moves only by a merged pull request (CLAUDE.md,
+# section 6), so this checkout's main is never ahead of GitHub's: bringing it
+# up to date is always a fast-forward, and anything else means something was
+# committed here that shouldn't have been, which is said rather than merged.
+
+.PHONY: sync
+sync: ## Bring this checkout to GitHub's main: fetch, switch to main, fast-forward, drop merged branches
+	@# Refused with changes not committed: switching branches would carry
+	@# them along, onto main, which is the one branch nothing is written on.
+	@git diff --quiet && git diff --cached --quiet || { \
+		echo "sync: there are changes here not yet committed; commit them on their branch, or stash them, first" >&2; \
+		exit 1; \
+	}
+	@git fetch --prune --quiet origin
+	@git switch --quiet main
+	@# Asked before the merge, not left to it: a main only ahead of GitHub's
+	@# is a fast-forward of nothing, which --ff-only reports as success.
+	@if [ -n "$$(git rev-list -1 origin/main..main)" ]; then \
+		echo "sync: this main has commits GitHub's doesn't; nothing was changed" >&2; \
+		echo "      (git log origin/main..main shows them: they belong on a branch, in a pull request)" >&2; \
+		exit 1; \
+	fi
+	@git merge --ff-only --quiet origin/main
+	@# A branch whose pull request was merged, and which GitHub then deleted,
+	@# is "gone" upstream. git branch -d removes it only if main has every
+	@# commit it has, so a branch with work never pushed is kept, and said so.
+	@for b in $$(git for-each-ref --format='%(refname:short) %(upstream:track)' refs/heads | awk '$$2 == "[gone]" { print $$1 }'); do \
+		if git branch -d --quiet "$$b" 2>/dev/null; then \
+			echo "sync: removed $$b: merged, and deleted on GitHub"; \
+		else \
+			echo "sync: kept $$b: deleted on GitHub, but it has commits main doesn't"; \
+		fi; \
+	done
+	@echo "sync: main is at $$(git log --oneline -1)"
+
+# ---------------------------------------------------------------------------
 # Building and running.
 
 .PHONY: build
