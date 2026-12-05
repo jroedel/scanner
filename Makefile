@@ -173,14 +173,11 @@ selfupdate-e2e: ## Self-update end to end, in Docker, against a fake GitHub and 
 
 .PHONY: escl-fake
 escl-fake: ## The eSCL client against a fake scanner on loopback; never a real scanner
-	@# A placeholder until foundation/escl exists (docs/01, "Order of work",
-	@# steps 2 and 3); kept so that CI's job and CLAUDE.md name a target that
-	@# is there. It passes, saying so, rather than fails.
-	@if [ -d foundation/escl ]; then \
-		GO=$(GO) scripts/go-test -race -run Fake ./foundation/escl/...; \
-	else \
-		echo "escl-fake: there is no eSCL client yet (docs/01, Order of work, step 2)"; \
-	fi
+	@# foundation/escl's tests, against foundation/escl/escltest: HTTP and
+	@# HTTPS, the certificate pinned and changed, a scanner asleep, busy,
+	@# jammed, or not a scanner at all. CI's test job runs this by name, so a
+	@# change to the client shows here as its own line.
+	@GO=$(GO) scripts/go-test -race ./foundation/escl/...
 
 .PHONY: test-unit
 test-unit: ## Run unit tests, with the race detector

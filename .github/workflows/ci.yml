@@ -132,8 +132,7 @@ jobs:
         run: make test-unit
 
       # The eSCL client against a fake scanner on loopback; never a real one
-      # (CLAUDE.md, section 6). Says so and passes until foundation/escl
-      # exists (docs/01, "Order of work", step 2).
+      # (CLAUDE.md, section 6).
       - name: the eSCL client against the fake scanner
         env:
           GOFLAGS: -count=1
