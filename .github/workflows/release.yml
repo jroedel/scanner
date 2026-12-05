@@ -1,0 +1,295 @@
+# Push to deploy (docs/09-releases-and-ci.md): every merge to main that
+# changes the program becomes a signed release, and every running copy
+# updates to it by itself within minutes (docs/08). Nobody tags, nobody
+# uploads.
+#
+# From reconcile-checks v0.1.7's release.yml, less its Windows binary. That
+# was ported from sion-backup's: the draft found by id and tag_name,
+# stale drafts deleted, every file in dist/ attached and checked, published by
+# PATCH. What differs is said where it is: the trigger (a merge, not a tag),
+# the version worked out here, the signature, and the gates.
+#
+# Actions are pinned by commit, with the version beside it, as in ci.yml.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    # A merge that changes no program builds nothing a computer could
+    # receive.
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '.claude/**'
+
+# Only this workflow writes, and only releases.
+permissions:
+  contents: write
+
+# One release at a time, in order: two merges close together are two
+# releases, the second built on the first's version, never at once.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # Until a person makes the key and commits its public half, a merge
+  # releases nothing, and says so as a warning rather than a failure: builds
+  # without a key never update, so a release of one would strand whoever
+  # installed it.
+  ready:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.key.outputs.go }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: is there a release key?
+        id: key
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          if [ ! -s release-key.pub ]; then
+            echo "::warning::No release-key.pub on main yet, so nothing is released."
+            echo "::warning::A person makes the key: make release-keygen (docs/09, \"Set up once, by a person\")."
+            echo "go=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo "::error::release-key.pub is on main, but the secret RELEASE_SIGNING_KEY is not set."
+            echo "::error::A person runs make release-send-secret."
+            exit 1
+          fi
+
+          echo "go=yes" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: ready
+    if: needs.ready.outputs.go == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The latest published release (GitHub's /latest leaves drafts and
+      # pre-releases out), and the labels of the pull request this merge came
+      # from. A commit already released is not released twice: a re-run of
+      # this workflow after it published finds its own release here.
+      - name: the version
+        id: version
+        run: |
+          # No release yet is a 404, and the first release. Any other failure
+          # stops here: taking a GitHub outage for "no release yet" would
+          # publish v0.1.0 over a later version.
+          if latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name + " " + .target_commitish' 2>"$RUNNER_TEMP/latest.err"); then
+            tag=${latest%% *}
+            target=${latest#* }
+          elif grep -q "Not Found" "$RUNNER_TEMP/latest.err"; then
+            tag=""
+            target=""
+          else
+            cat "$RUNNER_TEMP/latest.err"
+            echo "::error::couldn't ask GitHub for the latest release; re-run this workflow."
+            exit 1
+          fi
+
+          if [ -n "$tag" ] && [ "$target" = "$GITHUB_SHA" ]; then
+            echo "::notice::$GITHUB_SHA is already released, as $tag."
+            echo "version=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[0].labels[].name] | join(",")' 2>/dev/null) || labels=""
+          version=$(go run ./scripts/releaseversion -latest "$tag" -labels "$labels")
+
+          echo "::notice::releasing $version (after ${tag:-no release}; labels: ${labels:-none})"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "previous=$tag" >> "$GITHUB_OUTPUT"
+
+      # The checks again, on the merged commit: CI ran on the pull request's,
+      # which a merge can change.
+      - name: the checks, on the merged commit
+        if: steps.version.outputs.version != ''
+        run: |
+          make lint
+          make test-unit
+
+      - name: build every target
+        if: steps.version.outputs.version != ''
+        run: make release-all VERSION=${{ steps.version.outputs.version }}
+
+      - name: checksums, signed
+        if: steps.version.outputs.version != ''
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          make checksums
+          go run ./scripts/releasekey sign dist/SHA256SUMS
+
+          # Against the committed public half: a secret that isn't its pair
+          # would publish a release no computer will install.
+          go run ./scripts/releasekey verify dist/SHA256SUMS
+
+      # Gate: every binary carries the real key. A build with none, or with a
+      # test key, would install and then never update again.
+      - name: gate - the binaries carry the release key
+        if: steps.version.outputs.version != ''
+        run: |
+          want=$(go run ./scripts/releasekey fingerprint)
+          got=$(dist/scanner-linux-amd64 version)
+          echo "$got"
+
+          [[ "$got" == "scanner ${{ steps.version.outputs.version }} linux/amd64 "*" $want" ]] || {
+            echo "::error::the Linux binary reports \"$got\"; it must be ${{ steps.version.outputs.version }} with $want"
+            exit 1
+          }
+
+      # Gate: every way a release can be broken leaves a computer alone, and
+      # a good one installs and restarts itself (throwaway key).
+      - name: gate - self-update, end to end
+        if: steps.version.outputs.version != ''
+        run: make selfupdate-e2e
+
+      # Gate: the previous published release, as it was downloaded, updates
+      # itself to this one, by `update` and by itself while running, over TLS
+      # to a fake GitHub serving this release signed with the real key.
+      - name: gate - the previous release updates to this one
+        if: steps.version.outputs.version != ''
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          previous=${{ steps.version.outputs.previous }}
+
+          if [ -z "$previous" ]; then
+            echo "::warning::This is the first release: there is no previous one to update from."
+            exit 0
+          fi
+
+          mkdir -p "$RUNNER_TEMP/previous"
+          gh release download "$previous" -p scanner-linux-amd64 -D "$RUNNER_TEMP/previous"
+          chmod +x "$RUNNER_TEMP/previous/scanner-linux-amd64"
+
+          key="$RUNNER_TEMP/release.key"
+          ( umask 077; printf '%s' "$RELEASE_SIGNING_KEY" > "$key" )
+          trap 'rm -f "$key"' EXIT
+
+          scripts/selfupdate-e2e/run \
+            --previous "$RUNNER_TEMP/previous/scanner-linux-amd64" \
+            --candidate dist/scanner-linux-amd64 \
+            --key "$key"
+
+      - name: the release notes
+        if: steps.version.outputs.version != ''
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ## Installing
+
+          A computer that already has Scanner updates itself to this
+          release within a few minutes if it is open, or the next time it
+          is opened. Nothing to do.
+
+          On a new Ubuntu computer, download `scanner-linux-amd64`, make it
+          executable (`chmod +x scanner-linux-amd64`) and run it once. It
+          installs itself in `~/.local/bin`, adds Scanner to the list of
+          applications, and opens it; the download can then be deleted.
+
+          `SHA256SUMS` lists every file's hash, and `SHA256SUMS.sig` is its
+          signature by the release key, which the program checks before it
+          installs an update.
+
+          ---
+          NOTES
+
+      # A DRAFT, created only now that every gate has passed, and invisible
+      # to every computer until it is published: GitHub leaves drafts out of
+      # /releases/latest, and the updater checks again.
+      #
+      # A draft has no tag until it is published, so it is found by id and
+      # tag_name, never by tag; and GitHub allows several drafts with one
+      # tag_name, so a re-run deletes the one it left before making another.
+      - name: draft the release
+        if: steps.version.outputs.version != ''
+        run: |
+          version=${{ steps.version.outputs.version }}
+
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$version\") | \"\(.id) \(.draft)\"" |
+          while read -r id draft; do
+            [ -n "$id" ] || continue
+
+            if [ "$draft" = false ]; then
+              echo "::error::$version is already published. Refusing to rebuild a release a computer may be running."
+              exit 1
+            fi
+
+            echo "::notice::removing a stale draft for $version (id $id)"
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+
+          # Everything in dist/, not a list of patterns: what the build makes
+          # is what the release carries, and SHA256SUMS covers it all.
+          gh release create "$version" \
+            --draft \
+            --target "$GITHUB_SHA" \
+            --title "$version" \
+            --generate-notes \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            dist/*
+
+      - name: gate - every file built is attached
+        if: steps.version.outputs.version != ''
+        run: |
+          version=${{ steps.version.outputs.version }}
+
+          # GitHub's list of releases can lag the release just made: on
+          # 2026-12-02, after an Actions outage, the draft made half a second
+          # before was missing from it on three attempts in a row, though
+          # each attempt's list did show the drafts the attempts before had
+          # left. So the draft is looked for again, for up to two minutes,
+          # before the gate says there is none; and the newest is taken
+          # (the highest id), so that a stale draft the list was too late to
+          # show the step before is never the one published.
+          ls -1 dist/ | sort > "$RUNNER_TEMP/built.txt"
+
+          id=
+          for try in $(seq 1 12); do
+            id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+                   --jq ".[] | select(.tag_name == \"$version\" and .draft) | .id" | sort -n | tail -1)
+
+            if [ -n "$id" ]; then
+              gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets" --paginate --jq '.[].name' | sort > "$RUNNER_TEMP/attached.txt"
+              cmp -s "$RUNNER_TEMP/built.txt" "$RUNNER_TEMP/attached.txt" && break
+            fi
+
+            echo "::notice::the draft for $version isn't listed with every file yet (try $try of 12); asking again in 10s"
+            sleep 10
+          done
+
+          [ -n "$id" ] || { echo "::error::no draft for $version"; exit 1; }
+
+          diff -u "$RUNNER_TEMP/built.txt" "$RUNNER_TEMP/attached.txt" || {
+            echo "::error::the draft does not carry what the build made (- built, + attached)"
+            exit 1
+          }
+
+          echo "id=$id" >> "$GITHUB_ENV"
+
+      # Only now can a computer see it. Publishing is what makes the tag.
+      - name: publish
+        if: steps.version.outputs.version != ''
+        run: |
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
+            -F draft=false -f tag_name="${{ steps.version.outputs.version }}" >/dev/null
+
+          echo "::notice::published ${{ steps.version.outputs.version }}; every running copy updates to it within minutes."

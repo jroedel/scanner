@@ -47,6 +47,8 @@ See doc 11.
 1. **The skeleton and push to deploy** (doc 09): a program that installs
    itself, shows a page, and updates itself, with the whole release pipeline
    working, so that every later PR reaches the computers within ten minutes.
+   Built from reconcile-checks v0.1.7; releases start once the signing key
+   is made (doc 09, "Set up once, by a person").
 2. Finding and adding scanners (doc 04).
 3. A scan to an image (doc 05), against the fake eSCL server.
 4. Profiles (doc 06).
