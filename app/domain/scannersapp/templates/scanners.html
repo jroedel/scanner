@@ -1,0 +1,89 @@
+{{define "title"}}Scanners · Scanner{{end}}
+{{define "content"}}
+<h1>Scanners</h1>
+{{with .Data}}
+{{if .Error}}<p class="notice" role="alert">{{.Error}}</p>{{end}}
+{{if eq .Saved "added"}}<p class="notice ok" role="status">The scanner was added.</p>{{end}}
+{{if eq .Saved "renamed"}}<p class="notice ok" role="status">The scanner was renamed.</p>{{end}}
+{{if eq .Saved "default"}}<p class="notice ok" role="status">That scanner is the default now.</p>{{end}}
+{{if eq .Saved "removed"}}<p class="notice ok" role="status">The scanner was removed.</p>{{end}}
+{{if eq .Saved "trusted"}}<p class="notice ok" role="status">The scanner's new identity was accepted.</p>{{end}}
+
+<h2>Added</h2>
+{{range .Added}}
+<section class="card" id="scanner-{{.ID}}">
+<h3>{{.Name}}{{if .Default}} <span class="tag">Default</span>{{end}}</h3>
+<p class="hint">{{with .Model}}{{.}} · {{end}}{{.Host}}{{if not .Secure}} · no secure connection{{end}}</p>
+{{if .Changed}}
+<div class="notice" role="alert">
+<p>This scanner's identity changed. If it was replaced or reset, accept the new one; otherwise, check that the address is still the scanner's.</p>
+<dl class="facts fingerprints">
+<dt>Remembered</dt><dd><code>{{.Changed.Was}}</code></dd>
+<dt>Now</dt><dd><code>{{.Changed.Now}}</code></dd>
+</dl>
+<form method="post" action="/scanners/{{.ID}}/trust" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<button type="submit">Accept the new identity</button>
+</form>
+</div>
+{{else if .Problem}}<p class="notice">{{.Problem}}</p>
+{{end}}
+{{if not .Secure}}<p class="hint">This scanner offers no secure connection, so Scanner talks to it without one.</p>{{end}}
+<form method="post" action="/scanners/{{.ID}}/rename" class="row">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<label class="visually-hidden" for="name-{{.ID}}">Name</label>
+<input type="text" id="name-{{.ID}}" name="name" value="{{.Name}}" maxlength="80" required>
+<button type="submit" class="quiet">Rename</button>
+</form>
+<div class="actions">
+{{if not .Default}}<form method="post" action="/scanners/{{.ID}}/default" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<button type="submit" class="quiet">Make it the default</button>
+</form>{{end}}
+<form method="post" action="/scanners/{{.ID}}/remove" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<button type="submit" class="quiet">Remove</button>
+</form>
+</div>
+</section>
+{{else}}
+<p>No scanner added yet. Add one found on the network below, or one by its address.</p>
+{{end}}
+
+<h2>On the network</h2>
+{{with .FoundError}}<p class="notice">{{.}}</p>{{end}}
+{{range .Found}}
+<section class="card">
+<h3>{{.Name}}</h3>
+<p class="hint">{{with .Model}}{{.}} · {{end}}{{if .Secure}}secure connection{{else}}no secure connection{{end}}</p>
+<form method="post" action="/scanners" class="row">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<input type="hidden" name="url" value="{{.URL}}">
+<input type="hidden" name="uuid" value="{{.UUID}}">
+<input type="hidden" name="found" value="{{.Name}}">
+<label class="visually-hidden" for="add-{{.URL}}">Name</label>
+<input type="text" id="add-{{.URL}}" name="name" value="{{.Name}}" maxlength="80" required>
+<button type="submit">Add</button>
+</form>
+</section>
+{{else}}
+{{if not .FoundError}}<p>No other scanner answered on this network. A scanner that is asleep may need a moment: look again.</p>{{end}}
+{{end}}
+<p><a href="/scanners">Look again</a></p>
+
+<h2>Add by address</h2>
+<p class="hint">For a scanner the network doesn't show, on another part of the network: its address, such as 192.0.2.10.</p>
+<form method="post" action="/scanners/address">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<div class="field">
+<label for="address">Address</label>
+<input type="text" id="address" name="address" value="{{.Address}}" required{{if eq .Field "address"}} aria-invalid="true" autofocus{{end}}>
+</div>
+<div class="field">
+<label for="add-name">Name <span class="hint">(optional; the scanner's model if left empty)</span></label>
+<input type="text" id="add-name" name="name" value="{{.Name}}" maxlength="80"{{if eq .Field "name"}} aria-invalid="true"{{end}}>
+</div>
+<button type="submit">Add</button>
+</form>
+{{end}}
+{{end}}

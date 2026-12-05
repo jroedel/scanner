@@ -42,11 +42,13 @@ import (
 
 	"github.com/jroedel/scanner/app/domain/launchapp"
 	"github.com/jroedel/scanner/app/domain/scanapp"
+	"github.com/jroedel/scanner/app/domain/scannersapp"
 	"github.com/jroedel/scanner/app/domain/settingsapp"
 	"github.com/jroedel/scanner/app/sdk/health"
 	"github.com/jroedel/scanner/app/sdk/mid"
 	"github.com/jroedel/scanner/app/sdk/page"
 	"github.com/jroedel/scanner/app/sdk/presence"
+	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/business/domain/update/updatebus"
 	"github.com/jroedel/scanner/foundation/web"
 )
@@ -88,6 +90,9 @@ type Config struct {
 	// started from a page outlives the page with.
 	Updates *updatebus.Business
 	Context context.Context
+
+	// Scanners is the scanners added and found (docs/04).
+	Scanners *scannerbus.Business
 }
 
 // New builds the handler.
@@ -97,7 +102,12 @@ func New(cfg Config) (http.Handler, error) {
 		return nil, err
 	}
 
-	scan, err := scanapp.New(scanapp.Config{Render: cfg.Render})
+	scan, err := scanapp.New(scanapp.Config{Render: cfg.Render, Scanners: cfg.Scanners})
+	if err != nil {
+		return nil, err
+	}
+
+	scanners, err := scannersapp.New(scannersapp.Config{Render: cfg.Render, Scanners: cfg.Scanners})
 	if err != nil {
 		return nil, err
 	}
@@ -118,6 +128,13 @@ func New(cfg Config) (http.Handler, error) {
 	// where it came from.
 	app := http.NewServeMux()
 	app.HandleFunc("GET /{$}", scan.Scan)
+	app.HandleFunc("GET /scanners", scanners.Scanners)
+	app.HandleFunc("POST /scanners", scanners.Add)
+	app.HandleFunc("POST /scanners/address", scanners.AddAddress)
+	app.HandleFunc("POST /scanners/{id}/rename", scanners.Rename)
+	app.HandleFunc("POST /scanners/{id}/default", scanners.Default)
+	app.HandleFunc("POST /scanners/{id}/remove", scanners.Remove)
+	app.HandleFunc("POST /scanners/{id}/trust", scanners.Trust)
 	app.HandleFunc("GET /settings", settings.Settings)
 	app.HandleFunc("POST /settings/update", settings.UpdateNow)
 	app.HandleFunc("GET /settings/update", settings.Updating)

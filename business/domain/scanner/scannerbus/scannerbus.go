@@ -497,6 +497,17 @@ func (b *Business) change(id string, edit func(list []Scanner, i int) ([]Scanner
 	return b.cfg.Store.Save(list)
 }
 
+// Check asks an added scanner, with its remembered certificate, whether it
+// is still the scanner that was added. Nil when it is; escl.PinChanged when
+// its certificate changed; otherwise why it couldn't be asked (asleep,
+// unreachable). The Scanners page asks this of each, then and there: a
+// changed certificate is shown, not silently accepted (docs/04, "Its
+// certificate").
+func (b *Business) Check(ctx context.Context, s Scanner) error {
+	_, err := b.cfg.ESCL.Capabilities(ctx, s.ESCL())
+	return err
+}
+
 // --- knowing one again --------------------------------------------------------
 
 // locateWait bounds a Locate's browse: long enough for a scanner that is
