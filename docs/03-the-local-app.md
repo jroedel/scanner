@@ -28,7 +28,9 @@ To decide: start at login (an autostart entry) when "keep it open" is chosen?
 
 ## The port and security
 
-As reconcile-checks: a fixed port by default, any free one if taken;
+As reconcile-checks: a fixed port by default (**7470**, not
+reconcile-checks' 7461, so both can run on one computer), any free one if
+taken;
 `127.0.0.1` only; the launch secret traded for a cookie; the `Host` check;
 writes only from our own pages; a strict CSP with nothing from the internet.
 Here the writes are: start or cancel a scan, add or remove a scanner, save a
@@ -49,4 +51,6 @@ profile or a setting, quit.
 
 1. Autostart at login when "keep it open" is chosen?
 2. A desktop notification when a scan finishes (the page may be closed)?
-3. Does "idle" count a page just left open on screen?
+3. Does "idle" count a page just left open on screen? The skeleton says
+   no, taking "no request from a page" literally: a page left open doesn't
+   keep Scanner up, and says "Scanner has closed" when it goes.

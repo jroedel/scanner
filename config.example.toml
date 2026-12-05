@@ -1,0 +1,28 @@
+# Scanner's settings, documented. The real file is
+# ~/.config/scanner/config.toml.
+#
+# Every setting has a default, so the program runs with no file at all. Later
+# versions will write this file from the Settings page (scanners, profiles,
+# the scans folder; docs/02-architecture.md, "The config, sketched"); when
+# they do, comments written into it by hand do not survive.
+#
+# For development: `make run` uses local/config.toml (gitignored), whose data
+# folder is local/data unless set below -- never the real config, data or
+# scans (CLAUDE.md, section 6).
+
+# Where the lock, runtime.json, the log and the update state live. A relative
+# folder is relative to this file. Unset: ~/.local/share/scanner, or, with
+# --config, a folder named data beside the config file.
+# data = "data"
+
+# The port the app is served on, on 127.0.0.1 only. If something else holds
+# it, the program uses any free port instead.
+# port = 7470
+
+# How long the program stays open with no scan and nothing done on its pages
+# before it closes by itself (docs/03-the-local-app.md, "When it closes").
+# "0" keeps it open until Quit or logout.
+# close_after = "2h"
+
+# debug, info, warn or error.
+# log_level = "info"

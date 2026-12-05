@@ -98,8 +98,8 @@ make selfupdate-e2e # self-update end to end, in Docker, against a fake GitHub a
 nothing to pipe it through. If pass-noise comes back, fix `scripts/go-test`,
 not the command line.
 
-(These targets arrive with the skeleton milestone, from reconcile-checks'
-`Makefile` and `scripts/`.)
+(From reconcile-checks v0.1.7's `Makefile` and `scripts/`. `make escl-fake`
+passes, saying so, until `foundation/escl` exists.)
 
 ## 4. Formatting is part of verifying, not a step of its own
 
