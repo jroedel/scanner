@@ -189,8 +189,16 @@ test-unit: ## Run unit tests, with the race detector
 	@# lives there and not in a pipeline somebody adds to each run by hand.
 	@GO=$(GO) scripts/go-test -race ./...
 
+# The pages' scripts are plain ES modules with no build step (the
+# writing-go-web skill); their unit tests are *_test.mjs beside them, run by
+# Node's own test runner, found by name. Nothing to install but Node.
+.PHONY: test-js
+test-js: ## The scripts' unit tests, under Node's own test runner (needs Node 22 or later)
+	@command -v node >/dev/null || { echo "node is not installed: the script tests need Node 22 or later" >&2; exit 1; }
+	@node --test --test-reporter=dot $$(find app -name '*_test.mjs' -not -name '*_browser_test.mjs' | sort)
+
 .PHONY: test
-test: test-unit lint ## Full local check: unit tests + lint
+test: test-unit lint test-js ## Full local check: unit tests + lint + the scripts' tests
 
 .PHONY: cover
 cover: ## Unit tests with a coverage summary

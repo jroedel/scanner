@@ -107,6 +107,7 @@ type Config struct {
 	Finder Finder
 	ESCL   Asker
 	Log    *slog.Logger
+	Now    func() time.Time // nil is time.Now; the tests move it by hand
 }
 
 // Invalid is a request refused, with the field it is about and a sentence
@@ -129,6 +130,11 @@ type Business struct {
 	// pages saving at once can't lose either change. configfile's own lock
 	// keeps the file whole; this keeps the list right.
 	mu sync.Mutex
+
+	// looked is when Status last looked for each scanner on the network,
+	// by ID (relocateEvery).
+	lookedMu sync.Mutex
+	looked   map[string]time.Time
 }
 
 // New makes one.
@@ -137,7 +143,11 @@ func New(cfg Config) *Business {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
 
-	return &Business{cfg: cfg}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+
+	return &Business{cfg: cfg, looked: map[string]time.Time{}}
 }
 
 // Scanners lists the scanners added, in the order they were added, with
@@ -507,6 +517,125 @@ func (b *Business) Check(ctx context.Context, s Scanner) error {
 	_, err := b.cfg.ESCL.Capabilities(ctx, s.ESCL())
 	return err
 }
+
+// --- how one is now -------------------------------------------------------------
+
+// Readiness is whether a scanner can scan now, in the four words docs/04
+// ("Status") uses, and two more for what a person must look at.
+type Readiness string
+
+const (
+	Ready       Readiness = "ready"
+	Busy        Readiness = "busy"        // scanning for someone, or someone at its panel
+	Asleep      Readiness = "asleep"      // answered 503: waking, or busy; asking again wakes it
+	Unreachable Readiness = "unreachable" // no answer at all
+	Stopped     Readiness = "stopped"     // it says it stopped: look at the scanner
+	Changed     Readiness = "changed"     // its identity changed: Scanners asks about it
+)
+
+// Feeder is the state of its document feeder, when it says.
+type Feeder string
+
+const (
+	FeederUnknown Feeder = ""
+	FeederLoaded  Feeder = "loaded"
+	FeederEmpty   Feeder = "empty"
+	FeederJam     Feeder = "jam"
+	FeederOpen    Feeder = "open"
+)
+
+// Status is how a scanner is now, with the words the Scan page shows.
+type Status struct {
+	Readiness Readiness
+	Feeder    Feeder
+
+	// Words is the readiness in a sentence; FeederWords the feeder's, ""
+	// when it doesn't say.
+	Words       string
+	FeederWords string
+}
+
+// relocateEvery is how often Status may look for a scanner that doesn't
+// answer at its address. A look is three seconds of asking the whole
+// network; the Scan page asks for the status every ten seconds, and a
+// scanner switched off for the night would otherwise be looked for all
+// night.
+const relocateEvery = time.Minute
+
+// Status asks an added scanner how it is now. A scanner that doesn't
+// answer at its address and has a UUID is looked for on the network, at
+// most once a minute, and asked again where it is now (docs/04, "Knowing
+// one again").
+func (b *Business) Status(ctx context.Context, s Scanner) Status {
+	st, err := b.cfg.ESCL.Status(ctx, s.ESCL())
+
+	if _, ok := errors.AsType[escl.Unreachable](err); ok && s.UUID != "" && ctx.Err() == nil && b.mayLook(s.ID) {
+		if moved, lerr := b.Locate(ctx, s.ID); lerr == nil && moved.URL != s.URL {
+			st, err = b.cfg.ESCL.Status(ctx, moved.ESCL())
+		}
+	}
+
+	return readiness(st, err)
+}
+
+// mayLook reports whether Status may look for scanner id on the network
+// now, and if so, notes that it did.
+func (b *Business) mayLook(id string) bool {
+	b.lookedMu.Lock()
+	defer b.lookedMu.Unlock()
+
+	now := b.cfg.Now()
+	if last, ok := b.looked[id]; ok && now.Sub(last) < relocateEvery {
+		return false
+	}
+
+	b.looked[id] = now
+
+	return true
+}
+
+// readiness is what a scanner's status, or the failure to get it, means
+// for a person about to scan.
+func readiness(st escl.Status, err error) Status {
+	if err != nil {
+		switch {
+		case isA[escl.PinChanged](err), errors.Is(err, escl.ErrNotPinned):
+			return Status{Readiness: Changed, Words: "Its identity changed since it was added: look at it in Scanners."}
+		case isA[escl.Busy](err):
+			return Status{Readiness: Asleep, Words: "Waking up, or busy. Scanner asks again in a moment."}
+		default:
+			return Status{Readiness: Unreachable, Words: "Can't be reached. Check that it is on and on the network."}
+		}
+	}
+
+	out := Status{}
+
+	switch st.State {
+	case escl.Idle:
+		out.Readiness, out.Words = Ready, "Ready."
+	case escl.Processing, escl.Testing:
+		out.Readiness, out.Words = Busy, "Busy: scanning for someone, or someone is at its panel."
+	default:
+		// Stopped, Down, or a word no scanner was seen to use: the
+		// scanner's own word is kept, since it is the one on its panel.
+		out.Readiness, out.Words = Stopped, "It says it has stopped ("+string(st.State)+"): look at the scanner."
+	}
+
+	switch st.ADF {
+	case escl.ADFLoaded:
+		out.Feeder, out.FeederWords = FeederLoaded, "Paper is in the feeder."
+	case escl.ADFEmpty, escl.ADFProcessing:
+		out.Feeder, out.FeederWords = FeederEmpty, "The feeder is empty."
+	case escl.ADFJam:
+		out.Feeder, out.FeederWords = FeederJam, "Paper is jammed in the feeder."
+	case escl.ADFDoorOpen:
+		out.Feeder, out.FeederWords = FeederOpen, "The feeder's cover is open."
+	}
+
+	return out
+}
+
+func isA[T error](err error) bool { _, ok := errors.AsType[T](err); return ok }
 
 // --- knowing one again --------------------------------------------------------
 

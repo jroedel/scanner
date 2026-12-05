@@ -128,6 +128,7 @@ func New(cfg Config) (http.Handler, error) {
 	// where it came from.
 	app := http.NewServeMux()
 	app.HandleFunc("GET /{$}", scan.Scan)
+	app.HandleFunc("GET "+scanapp.StatusPath, scan.Status)
 	app.HandleFunc("GET /scanners", scanners.Scanners)
 	app.HandleFunc("POST /scanners", scanners.Add)
 	app.HandleFunc("POST /scanners/address", scanners.AddAddress)
@@ -142,6 +143,10 @@ func New(cfg Config) (http.Handler, error) {
 	app.HandleFunc("POST /settings/update/forget", settings.ForgetRefused)
 	app.HandleFunc("GET "+presence.EventsPath, cfg.Presence.Events)
 	app.HandleFunc("POST /quit", launch.Quit)
+
+	// The Scan page's script asks for the status every few seconds by
+	// itself: not someone using the program (app/sdk/presence).
+	cfg.Presence.Ignore(scanapp.StatusPath)
 
 	// The open routes.
 	root := http.NewServeMux()

@@ -43,9 +43,10 @@ type Tracker struct {
 	version string
 	now     func() time.Time
 
-	mu    sync.Mutex
-	holds int
-	last  time.Time // the last request, or the end of the last hold, or the start
+	mu     sync.Mutex
+	holds  int
+	last   time.Time       // the last request, or the end of the last hold, or the start
+	ignore map[string]bool // paths a page asks by itself, which are no one doing anything
 }
 
 // New starts a tracker. idle is how long without a request before the
@@ -53,7 +54,22 @@ type Tracker struct {
 // so a program whose browser never connects (--no-browser, or a browser that
 // failed to open) still closes.
 func New(idle time.Duration, version string) *Tracker {
-	return &Tracker{idle: idle, version: version, now: time.Now, last: time.Now()}
+	return &Tracker{idle: idle, version: version, now: time.Now, last: time.Now(), ignore: map[string]bool{EventsPath: true}}
+}
+
+// Ignore names paths that a page asks of its own accord, on a timer, and
+// that so are not a person doing something: the Scan page's status, asked
+// every few seconds while it is open. Counted, they would keep the program
+// open for as long as any page was left on a screen, which docs/03 (Open
+// questions 3, as recorded) says they must not. The page's open connection
+// is always ignored. Call before serving.
+func (t *Tracker) Ignore(paths ...string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	for _, p := range paths {
+		t.ignore[p] = true
+	}
 }
 
 // Touch records a request from a page.
@@ -63,11 +79,15 @@ func (t *Tracker) Touch() {
 	t.mu.Unlock()
 }
 
-// Touches is middleware that records every request it passes, except the
-// page's own open connection.
+// Touches is middleware that records every request it passes, except those
+// to the paths ignored (Ignore).
 func (t *Tracker) Touches(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != EventsPath {
+		t.mu.Lock()
+		ignored := t.ignore[r.URL.Path]
+		t.mu.Unlock()
+
+		if !ignored {
 			t.Touch()
 		}
 

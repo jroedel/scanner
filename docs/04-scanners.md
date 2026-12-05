@@ -50,7 +50,14 @@ someone answering in its place would arrange.
 ## Status
 
 From `ScannerStatus`: ready, busy, asleep, unreachable, and the feeder
-(loaded or empty). Shown on the Scan page.
+(loaded or empty). Shown on the Scan page (built): asked when the page is
+made, then every ten seconds while it is on screen, and not while it is
+hidden. Two more states for what a person must look at: **stopped** (the
+scanner says so, in its own word) and **identity changed** (see "Its
+certificate"). A scanner that doesn't answer at its address and has a UUID
+is looked for on the network at most once a minute, so that one switched
+off for the night isn't searched for all night. The status requests don't
+count as someone using the program (doc 03, "When it closes").
 
 ## Open questions
 

@@ -138,6 +138,16 @@ jobs:
           GOFLAGS: -count=1
         run: make escl-fake
 
+      # The pages' scripts have no build step, so nothing else would notice
+      # one breaking. Node's own test runner: nothing from npm. Pinned as
+      # reconcile-checks pins it.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: the scripts' tests
+        run: make test-js
+
       - *save
 
   build:

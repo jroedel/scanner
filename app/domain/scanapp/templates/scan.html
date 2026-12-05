@@ -1,15 +1,18 @@
 {{define "title"}}Scanner{{end}}
+{{define "scripts"}}<script type="module" src="{{asset "status.mjs"}}"></script>{{end}}
 {{define "content"}}
 <h1>Scan</h1>
 {{with .Data}}
 {{if .Error}}<p class="notice" role="alert">{{.Error}}</p>{{end}}
 {{if .Scanners}}
 {{range .Scanners}}
-<section class="card">
+<section class="card" data-scanner="{{.ID}}">
 <h3>{{.Name}}{{if .Default}} <span class="tag">Default</span>{{end}}</h3>
-<p class="hint">{{.Model}}</p>
+<p class="status" data-readiness="{{.Status.Readiness}}" aria-live="polite">{{.Status.Words}}</p>
+<p class="feeder hint"{{if not .Status.FeederWords}} hidden{{end}}>{{.Status.FeederWords}}</p>
 </section>
 {{end}}
+<noscript><p class="hint">Without JavaScript this page doesn't change by itself: reload it to see whether a scanner is ready.</p></noscript>
 <p class="hint">Scanning from here is the next part to arrive; it will appear on this page by itself when it does.</p>
 <p><a class="button quiet" href="/scanners">Scanners</a></p>
 {{else}}
