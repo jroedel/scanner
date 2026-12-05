@@ -46,7 +46,8 @@ See doc 11.
 
 1. **The skeleton and push to deploy** (doc 09): a program that installs
    itself, shows a page, and updates itself, with the whole release pipeline
-   working, so that every later PR reaches the computers within ten minutes.
+   working, so that every later PR reaches the computers within about 25
+   minutes.
    Built from reconcile-checks v0.1.7; releases start once the signing key
    is made (doc 09, "Set up once, by a person").
 2. Finding and adding scanners (doc 04).
@@ -58,4 +59,5 @@ See doc 11.
 ## Open questions
 
 1. Is "start when paper is loaded" in the first version?
-2. Several computers at the Shrine, or one?
+2. ~~Several computers at the Shrine, or one?~~ **At most five** (Jeff,
+   5 Dec 2026); doc 08 sizes the update check for them.

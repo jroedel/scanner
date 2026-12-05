@@ -127,9 +127,9 @@ func runFor(t *testing.T, s *setup, n int) []time.Duration {
 	return w.got
 }
 
-// It checks at once, and then every five minutes (docs/08, "Updating
+// It checks at once, and then every 20 minutes (docs/08, "Updating
 // itself").
-func TestItChecksAtStartAndEveryFiveMinutes(t *testing.T) {
+func TestItChecksAtStartAndEvery20Minutes(t *testing.T) {
 	s := newSetup(t, "v1.2.3", &fake{})
 
 	got := runFor(t, s, 3)
@@ -139,8 +139,8 @@ func TestItChecksAtStartAndEveryFiveMinutes(t *testing.T) {
 	}
 
 	for i, d := range got {
-		if d != 5*time.Minute {
-			t.Errorf("wait %d was %s, want 5m", i, d)
+		if d != 20*time.Minute {
+			t.Errorf("wait %d was %s, want 20m", i, d)
 		}
 	}
 
@@ -152,7 +152,7 @@ func TestItChecksAtStartAndEveryFiveMinutes(t *testing.T) {
 
 // A check answered a minute ago, by the copy that restarted into this one,
 // is not asked again at start: the first check waits out the rest of the
-// five minutes.
+// 20 minutes.
 func TestARecentCheckIsNotAskedAgainAtStart(t *testing.T) {
 	s := newSetup(t, "v1.2.3", &fake{})
 
@@ -168,8 +168,8 @@ func TestARecentCheckIsNotAskedAgainAtStart(t *testing.T) {
 
 	got := runFor(t, s, 2)
 
-	if len(got) == 0 || got[0] < 3*time.Minute || got[0] > 4*time.Minute {
-		t.Errorf("the first wait was %v, want the rest of five minutes (about 4m)", got)
+	if len(got) == 0 || got[0] < 18*time.Minute || got[0] > 19*time.Minute {
+		t.Errorf("the first wait was %v, want the rest of 20 minutes (about 19m)", got)
 	}
 
 	if n := s.updater.times(); n != 1 {
@@ -185,13 +185,13 @@ func TestFailedChecksBackOffToAnHour(t *testing.T) {
 
 	got := runFor(t, s, 6)
 
-	want := []time.Duration{10 * time.Minute, 20 * time.Minute, 40 * time.Minute, time.Hour, time.Hour, time.Hour}
+	want := []time.Duration{40 * time.Minute, time.Hour, time.Hour, time.Hour, time.Hour, time.Hour}
 	if !slices.Equal(got, want) {
 		t.Errorf("waits %v, want %v", got, want)
 	}
 }
 
-// One answer after failures puts it back to five minutes.
+// One answer after failures puts it back to 20 minutes.
 func TestAnAnswerEndsTheBackOff(t *testing.T) {
 	f := &fake{err: errors.New("couldn't reach GitHub")}
 	s := newSetup(t, "v1.2.3", f)
@@ -210,7 +210,7 @@ func TestAnAnswerEndsTheBackOff(t *testing.T) {
 
 	s.bus.Run(t.Context())
 
-	if want := []time.Duration{10 * time.Minute, 5 * time.Minute, 5 * time.Minute}; !slices.Equal(w.got, want) {
+	if want := []time.Duration{40 * time.Minute, 20 * time.Minute, 20 * time.Minute}; !slices.Equal(w.got, want) {
 		t.Errorf("waits %v, want %v", w.got, want)
 	}
 }
