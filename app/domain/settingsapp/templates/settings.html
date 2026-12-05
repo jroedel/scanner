@@ -12,7 +12,7 @@
 {{with .Updates}}
 <h2>Updates</h2>
 {{if eq $.Data.Saved "forgot"}}<p class="notice ok" role="status">This computer will install those versions again.</p>{{end}}
-<p>This is {{.Status.Version}}.{{if .Checked}} It last checked for a newer version {{.Checked}}.{{else if not .Status.CantUpdate}} It checks for a newer version every few minutes while it is open.{{end}}</p>
+<p>This is {{.Status.Version}}.{{if .Checked}} It last checked for a newer version {{.Checked}}.{{else if not .Status.CantUpdate}} It checks for a newer version every 20 minutes while it is open.{{end}}</p>
 {{if .Words}}<p class="{{if .Status.CantUpdate}}notice{{else}}hint{{end}}">{{.Words}}</p>{{end}}
 {{if not .Status.CantUpdate}}
 {{if eq .Status.State "idle"}}

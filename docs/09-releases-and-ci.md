@@ -4,17 +4,19 @@ Status: outline. Follows reconcile-checks' doc 10, "Push to deploy",
 "How the release is built", "Checks on every pull request" and "The release
 signing key", brought over as they are unless written otherwise here.
 
-## Push to deploy in about ten minutes (Jeff, 5 Dec 2026)
+## Push to deploy in about 25 minutes (Jeff, 5 Dec 2026)
 
 Claude Code opens a pull request; **the engineer's only act is to merge
-it**; within about ten minutes every running Scanner has it.
+it**; within about 25 minutes every running Scanner has it. (Ten, at first;
+25 since the check every 20 minutes that keeps five computers well inside
+GitHub's limit, doc 08.)
 
 | Step | Time | Measured on |
 |---|---|---|
 | PR opened → checks pass | 2–4 min | reconcile-checks CI, Dec 2026; before the review, so not on the clock |
 | A person reviews and merges | | the one human step |
 | Merge → release published | 4–5 min | reconcile-checks release runs, Dec 2026 |
-| Release → a running copy finds it | up to 5 min | the check interval (doc 08) |
+| Release → a running copy finds it | up to 20 min | the check interval (doc 08) |
 | Download, verify, swap, restart | about 1 min | |
 
 ## The path
@@ -34,7 +36,7 @@ it**; within about ten minutes every running Scanner has it.
    key; self-update e2e; **the previous release updates to this one**);
    a draft carrying every file; publish. Queued, never cancelled; a failed
    gate leaves a draft and nothing reaches a computer.
-5. **The computers** find it within five minutes (doc 08).
+5. **The computers** find it within 20 minutes (doc 08).
 
 Undoing is forward: a revert PR becomes the next version. Pausing: a person
 disables the release workflow on GitHub.

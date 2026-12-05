@@ -15,7 +15,7 @@ inventing a specific.
 **This project is being specified.** Code starts with the first milestone in
 [`docs/01-overview.md`](docs/01-overview.md), "Order of work": the skeleton
 and push to deploy, so that every later pull request reaches the computers
-within about ten minutes of its merge ([`docs/09`](docs/09-releases-and-ci.md)).
+within about 25 minutes of its merge ([`docs/09`](docs/09-releases-and-ci.md)).
 
 The rules below come from
 [reconcile-checks](https://github.com/jroedel/reconcile-checks)

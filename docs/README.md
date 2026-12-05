@@ -25,7 +25,7 @@ every computer within about ten minutes. Ubuntu only. Super simple.
 | [07 OCR and output](07-ocr-and-output.md) | Tesseract, the searchable PDF, images, folders and file names | outline |
 | **Delivery** | | |
 | [08 Install and update](08-install-and-update.md) | First run installs it; the icon; self-update every few minutes; rollback | outline |
-| [09 Releases and CI](09-releases-and-ci.md) | Push to deploy in about ten minutes: PR, checks, merge, release, computers | outline |
+| [09 Releases and CI](09-releases-and-ci.md) | Push to deploy in about 25 minutes: PR, checks, merge, release, computers | outline |
 | **Look and voice** | | |
 | [10 Look and voice](10-look-and-voice.md) | The pages, the icon, the words | outline |
 | **Later** | | |

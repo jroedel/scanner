@@ -1,11 +1,11 @@
 // Package updatebus is when this program updates itself, and what Settings
 // says about it (docs/08-install-and-update.md, "Updating itself"): a check
-// at start and every five minutes while it runs, backing off when GitHub
+// at start and every 20 minutes while it runs, backing off when GitHub
 // refuses or can't be reached; Update now; waiting for no scan to be under
 // way before restarting; and the state of all that, for the page.
 //
-// From reconcile-checks v0.1.7, whose check was once a day at start. The five
-// minutes are what make a merge reach every computer within about ten
+// From reconcile-checks v0.1.7, whose check was once a day at start. The 20
+// minutes are what make a merge reach every computer within about 25
 // (docs/09-releases-and-ci.md).
 //
 // foundation/selfupdate does the updating: finding, verifying, staging and
@@ -126,14 +126,20 @@ func New(cfg Config) *Business {
 }
 
 // checkEvery is how often a running copy asks GitHub for a newer release
-// (docs/08-install-and-update.md, "Updating itself"; Open questions 1 is
-// whether five minutes is right).
+// (docs/08-install-and-update.md, "Updating itself"; Jeff, 5 Dec 2026).
 //
-// Each check asks GitHub's API without a key, which allows 60 requests an
-// hour per public address, shared by every computer behind the same router.
-// Twelve an hour per running copy fits a few computers and not many; docs/08
-// is where that is decided.
-const checkEvery = 5 * time.Minute
+// Each check is one request to GitHub's API without a key, which allows 60
+// an hour per public address, shared by every computer behind the same
+// router; the downloads that follow an update use the release's ordinary
+// links, which don't count. Three an hour per copy, at most five computers
+// (docs/01), is 15 of the 60: room for restarts, Update now and the back-off
+// below. Five minutes would have been 60 of 60, which is why it isn't.
+//
+// The API rather than the release page's redirect, which no limit counts:
+// the API is GitHub's documented answer to "which release is the latest",
+// and says which files the release carries before any is fetched (docs/08,
+// Open questions 3).
+const checkEvery = 20 * time.Minute
 
 // backOffMax is the longest wait after checks that failed: GitHub refusing
 // (403 or 429, the limit above spent), or not reachable at all. Each failure
