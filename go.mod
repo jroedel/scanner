@@ -7,7 +7,10 @@ module github.com/jroedel/scanner
 // release ships. One directive and no toolchain line: .claude/skills/writing-go.
 go 1.26.11
 
-require github.com/BurntSushi/toml v1.6.0
+require (
+	github.com/BurntSushi/toml v1.6.0
+	golang.org/x/net v0.63.0
+)
 
 require (
 	golang.org/x/mod v0.43.0 // indirect

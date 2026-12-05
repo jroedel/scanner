@@ -26,3 +26,17 @@
 
 # debug, info, warn or error.
 # log_level = "info"
+
+# --- Scanners ---------------------------------------------------------------
+#
+# Written by the Scanners page when a scanner is added (docs/04-scanners.md);
+# shown here so the file can be read. One table per scanner.
+
+# [[scanner]]
+# id      = "00000000-0000-4000-8000-00000000e5c1"  # this computer's name for it: its UUID, or one made when added
+# name    = "Office scanner"                        # what the pages call it
+# uuid    = "00000000-0000-4000-8000-00000000e5c1"  # its own, how it is found again when its address moves
+# model   = "Example Scanner ES-1"
+# url     = "https://192.0.2.10:443/eSCL"           # HTTPS when it offers it; http:// only when it offers nothing else
+# pin     = "…"                                     # its certificate's SHA-256, remembered when it was added
+# default = true                                    # the one used unless a profile names another

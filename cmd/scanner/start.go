@@ -24,10 +24,14 @@ import (
 	"github.com/jroedel/scanner/app/sdk/muxer"
 	"github.com/jroedel/scanner/app/sdk/page"
 	"github.com/jroedel/scanner/app/sdk/presence"
+	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
+	"github.com/jroedel/scanner/business/domain/scanner/stores/scannerfile"
 	"github.com/jroedel/scanner/business/domain/update/updatebus"
 	"github.com/jroedel/scanner/foundation/browser"
+	"github.com/jroedel/scanner/foundation/escl"
 	"github.com/jroedel/scanner/foundation/lockfile"
 	"github.com/jroedel/scanner/foundation/logger"
+	"github.com/jroedel/scanner/foundation/mdns"
 	"github.com/jroedel/scanner/foundation/selfupdate"
 	"github.com/jroedel/scanner/foundation/web"
 )
@@ -139,6 +143,22 @@ func start(opt options, stdout, stderr io.Writer) (*relaunch, error) {
 		ln.Close()
 		return nil, err
 	}
+
+	// The scanners: kept in the config file, found on the network by mDNS,
+	// asked over eSCL. The eSCL client dials .local names through mDNS too,
+	// which a pure-Go build can't otherwise resolve (foundation/mdns).
+	finder := &mdns.Resolver{}
+	scanners := scannerbus.New(scannerbus.Config{
+		Store:  scannerfile.New(cfg.file),
+		Finder: finder,
+		ESCL:   &escl.Client{Dial: finder.Dialer(nil)},
+		Log:    log,
+	})
+
+	// Find the added scanners again by their UUIDs, once, in the
+	// background: an address DHCP moved overnight is right before anyone
+	// presses a button (docs/04, "Knowing one again").
+	go scanners.LocateAll(ctx)
 
 	// restartInto is the version to start once this copy has let go of the
 	// lock and the port: set when an update was installed, by the regular
