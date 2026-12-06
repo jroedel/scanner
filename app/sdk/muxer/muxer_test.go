@@ -31,9 +31,14 @@ import (
 	"github.com/jroedel/scanner/foundation/escl"
 	"github.com/jroedel/scanner/foundation/escl/escltest"
 	"github.com/jroedel/scanner/foundation/mdns"
+	"github.com/jroedel/scanner/foundation/ocr"
 )
 
 const host = "127.0.0.1:7470"
+
+// noOCR is a computer without Tesseract: what the tests get doesn't depend
+// on the one they run on.
+func noOCR(context.Context) (ocr.Tesseract, error) { return ocr.Tesseract{}, ocr.ErrNotInstalled }
 
 type fixture struct {
 	h        http.Handler
@@ -131,6 +136,7 @@ func setup(t *testing.T) *fixture {
 		ESCL:   &escl.Client{Wait: 50 * time.Millisecond},
 		Folder: folder,
 		Wake:   time.Millisecond,
+		OCR:    noOCR,
 	})
 
 	h, err := muxer.New(muxer.Config{
@@ -150,6 +156,7 @@ func setup(t *testing.T) *fixture {
 		Scans:      scans,
 		Profiles:   profiles,
 		Desktop:    d,
+		FindOCR:    noOCR,
 		ScansDir:   folder,
 	})
 	if err != nil {
@@ -686,7 +693,7 @@ func TestAScanFromTheButtonToTheFolder(t *testing.T) {
 
 	home := f.get(t, "/")
 	for _, want := range []string{`name="profile" value="document"`, `name="profile" value="image"`,
-		"Both sides of every sheet in the feeder, in grey, at 300 dpi.", "into " + f.scans + "."} {
+		"Both sides of every sheet in the feeder, in grey, at 300 dpi, as a searchable PDF.", "into " + f.scans + "."} {
 		if !strings.Contains(home, want) {
 			t.Errorf("the Scan page lacks %q", want)
 		}
@@ -704,7 +711,8 @@ func TestAScanFromTheButtonToTheFolder(t *testing.T) {
 	}
 
 	page := f.get(t, "/scans/"+id)
-	for _, want := range []string{"Done: 4 pages, saved in " + f.scans, "2026", "Document-4.jpg", "Show in folder", "Scan again"} {
+	for _, want := range []string{"Done: 4 pages, saved in " + f.scans, "2026", "Document.pdf", "Show in folder", "Scan again",
+		"Tesseract isn&#39;t installed, so the PDF has no text to search."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the scan's page lacks %q:\n%s", want, page)
 		}
@@ -714,12 +722,12 @@ func TestAScanFromTheButtonToTheFolder(t *testing.T) {
 		t.Error("a finished scan still offers Cancel")
 	}
 
-	files, _ := filepath.Glob(filepath.Join(f.scans, "*Document-*.jpg"))
-	if len(files) != 4 {
-		t.Fatalf("the scans folder holds %q", files)
+	// Document is one PDF of the four pages, and nothing else.
+	if entries, _ := os.ReadDir(f.scans); len(entries) != 1 || !strings.HasSuffix(entries[0].Name(), " Document.pdf") {
+		t.Fatalf("the scans folder holds %v", entries)
 	}
 
-	if w := f.post(t, "/scans/"+id+"/open", url.Values{"file": {"3"}}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/scans/"+id {
+	if w := f.post(t, "/scans/"+id+"/open", url.Values{"file": {"0"}}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/scans/"+id {
 		t.Fatalf("Open: %d %s", w.Code, w.Header().Get("Location"))
 	}
 
@@ -731,16 +739,16 @@ func TestAScanFromTheButtonToTheFolder(t *testing.T) {
 	opened, shown := f.desktop.opened, f.desktop.shown
 	f.desktop.mu.Unlock()
 
-	if len(opened) != 1 || !strings.HasSuffix(opened[0], "Document-4.jpg") || filepath.Dir(opened[0]) != f.scans {
+	if len(opened) != 1 || !strings.HasSuffix(opened[0], "Document.pdf") || filepath.Dir(opened[0]) != f.scans {
 		t.Errorf("opened %q", opened)
 	}
 
-	if len(shown) != 1 || len(shown[0]) != 4 {
+	if len(shown) != 1 || len(shown[0]) != 1 {
 		t.Errorf("shown %q", shown)
 	}
 
 	// Only what the scan made: a number past its files opens nothing.
-	if w := f.post(t, "/scans/"+id+"/open", url.Values{"file": {"4"}}); w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "isn&#39;t one this scan made") {
+	if w := f.post(t, "/scans/"+id+"/open", url.Values{"file": {"1"}}); w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "isn&#39;t one this scan made") {
 		t.Errorf("opening a file the scan didn't make: %d", w.Code)
 	}
 
@@ -818,7 +826,7 @@ func TestProfilesChangeTheScanPage(t *testing.T) {
 	addFake(t, f)
 
 	list := f.get(t, "/profiles")
-	for _, want := range []string{"Document", "Image", "Both sides of every sheet in the feeder, in grey, at 300 dpi.", "Reset to defaults", "Default"} {
+	for _, want := range []string{"Document", "Image", "Both sides of every sheet in the feeder, in grey, at 300 dpi, as a searchable PDF.", "Reset to defaults", "Default"} {
 		if !strings.Contains(list, want) {
 			t.Errorf("the Profiles page lacks %q", want)
 		}
@@ -830,13 +838,14 @@ func TestProfilesChangeTheScanPage(t *testing.T) {
 		t.Fatalf("a taken name: %d\n%s", w.Code, w.Body)
 	}
 
-	w = f.post(t, "/profiles/document", url.Values{"name": {"Letters"}, "source": {"feeder"}, "color": {"black-and-white"}, "resolution": {"200"}, "folder": {"/srv/letters"}})
+	w = f.post(t, "/profiles/document", url.Values{"name": {"Letters"}, "source": {"feeder"}, "color": {"black-and-white"}, "resolution": {"200"},
+		"makes": {"pictures"}, "folder": {"/srv/letters"}})
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("saving: %d\n%s", w.Code, w.Body)
 	}
 
 	home := f.get(t, "/")
-	if !strings.Contains(home, "Letters") || !strings.Contains(home, "Every sheet in the feeder, in black and white, at 200 dpi.") || !strings.Contains(home, "into /srv/letters.") {
+	if !strings.Contains(home, "Letters") || !strings.Contains(home, "Every sheet in the feeder, in black and white, at 200 dpi, as a picture a page.") || !strings.Contains(home, "into /srv/letters.") {
 		t.Fatal("the Scan page doesn't show the profile as saved")
 	}
 
@@ -878,12 +887,61 @@ func TestProfilesChangeTheScanPage(t *testing.T) {
 	// Reset: Document as it came.
 	f.post(t, "/profiles/document/reset", url.Values{})
 
-	if home = f.get(t, "/"); !strings.Contains(home, "Both sides of every sheet in the feeder, in grey, at 300 dpi.") || strings.Contains(home, "Copy of Image") {
+	if home = f.get(t, "/"); !strings.Contains(home, "Both sides of every sheet in the feeder, in grey, at 300 dpi, as a searchable PDF.") || strings.Contains(home, "Copy of Image") {
 		t.Error("after Reset and Delete, the Scan page isn't as it should be")
 	}
 
 	cfg, _ := os.ReadFile(f.config)
 	if !strings.Contains(string(cfg), "[[profile]]") || !strings.Contains(string(cfg), "[[scanner]]") {
 		t.Errorf("the config file:\n%s", cfg)
+	}
+}
+
+// Without Tesseract, Settings says so and gives the line that installs it
+// with the default languages.
+func TestSettingsSaysHowToInstallTesseract(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+
+	page := f.get(t, "/settings")
+	for _, want := range []string{"Tesseract isn't installed", "sudo apt install tesseract-ocr tesseract-ocr-spa tesseract-ocr-deu", "without restarting"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("Settings lacks %q", want)
+		}
+	}
+}
+
+// A profile's form saves what it makes and the languages it is read in.
+func TestAProfileSavesWhatItMakes(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+
+	form := f.get(t, "/profiles/image")
+	for _, want := range []string{`value="searchable-pdf"`, `value="pictures" checked`, `name="languages" value="eng"`, "German"} {
+		if !strings.Contains(form, want) {
+			t.Errorf("the form lacks %q", want)
+		}
+	}
+
+	w := f.post(t, "/profiles/image", url.Values{"name": {"Image"}, "source": {"glass"}, "color": {"colour"}, "resolution": {"600"},
+		"makes": {"searchable-pdf"}, "languages": {"deu", "eng"}})
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("saving: %d\n%s", w.Code, w.Body)
+	}
+
+	cfg, _ := os.ReadFile(f.config)
+	for _, want := range []string{`output = "pdf"`, "ocr = true", `languages = ["deu", "eng"]`} {
+		if !strings.Contains(string(cfg), want) {
+			t.Errorf("the config lacks %s:\n%s", want, cfg)
+		}
+	}
+
+	// A searchable PDF with no language is refused, on the languages.
+	w = f.post(t, "/profiles/image", url.Values{"name": {"Image"}, "source": {"glass"}, "color": {"colour"}, "resolution": {"600"},
+		"makes": {"searchable-pdf"}})
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "at least one language") {
+		t.Errorf("no language: %d", w.Code)
 	}
 }

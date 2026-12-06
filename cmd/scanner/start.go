@@ -36,6 +36,7 @@ import (
 	"github.com/jroedel/scanner/foundation/lockfile"
 	"github.com/jroedel/scanner/foundation/logger"
 	"github.com/jroedel/scanner/foundation/mdns"
+	"github.com/jroedel/scanner/foundation/ocr"
 	"github.com/jroedel/scanner/foundation/selfupdate"
 	"github.com/jroedel/scanner/foundation/web"
 )
@@ -225,6 +226,7 @@ func start(opt options, stdout, stderr io.Writer) (*relaunch, error) {
 		Scans:      scans,
 		Profiles:   profiles,
 		Desktop:    desktop.Desktop{},
+		FindOCR:    ocr.Find,
 	})
 	if err != nil {
 		ln.Close()

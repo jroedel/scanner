@@ -2,7 +2,9 @@ package profilebus_test
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -72,7 +74,7 @@ func TestWithNothingStoredTheTwoPreloadedAreThere(t *testing.T) {
 		t.Fatalf("Document: %+v", doc)
 	}
 
-	if got := doc.Describe(); got != "Both sides of every sheet in the feeder, in grey, at 300 dpi." {
+	if got := doc.Describe(); got != "Both sides of every sheet in the feeder, in grey, at 300 dpi, as a searchable PDF." {
 		t.Fatalf("Describe: %q", got)
 	}
 
@@ -103,7 +105,7 @@ func TestAPreloadedProfileCanBeChangedRenamedAndReset(t *testing.T) {
 	}
 
 	back, _ := b.Profile(profilebus.DocumentID)
-	if def, _ := profilebus.Default(profilebus.DocumentID); back != def {
+	if def, _ := profilebus.Default(profilebus.DocumentID); !reflect.DeepEqual(back, def) {
 		t.Fatalf("after Reset: %+v, want %+v", back, def)
 	}
 }
@@ -125,6 +127,8 @@ func TestAProfileIsCheckedBeforeItIsSaved(t *testing.T) {
 		{func(p *profilebus.Profile) { p.Color = "sepia" }, "color", "Choose colour, grey"},
 		{func(p *profilebus.Profile) { p.Resolution = 9600 }, "resolution", "between 50 and 2400"},
 		{func(p *profilebus.Profile) { p.Folder = "Scans" }, "folder", "whole path"},
+		{func(p *profilebus.Profile) { p.Output = "tiff" }, "output", "Choose what it makes"},
+		{func(p *profilebus.Profile) { p.Output, p.OCR, p.Languages = profilebus.PDF, true, []string{"../x"} }, "languages", "at least one language"},
 	}
 
 	for _, c := range cases {
@@ -240,4 +244,69 @@ func TestResetKeepsANameTakenMeanwhile(t *testing.T) {
 
 	b.Reset(profilebus.DocumentID)
 	want(t, b, "Letters", "Image", "Document")
+}
+
+// What each preloaded makes, as Jeff chose (docs/07): Document a searchable
+// PDF read in English, Spanish and German; Image a picture a page.
+func TestWhatThePreloadedMake(t *testing.T) {
+	b, _ := setup(t)
+
+	doc, _ := b.Profile(profilebus.DocumentID)
+	img, _ := b.Profile(profilebus.ImageID)
+
+	if doc.Output != profilebus.PDF || !doc.OCR || !slices.Equal(doc.Languages, []string{"eng", "spa", "deu"}) {
+		t.Errorf("Document: %+v", doc)
+	}
+
+	if img.Output != profilebus.Pictures || img.OCR {
+		t.Errorf("Image: %+v", img)
+	}
+
+	if got := img.Describe(); !strings.HasSuffix(got, "at 600 dpi, as a picture a page.") {
+		t.Errorf("Image says %q", got)
+	}
+}
+
+// A profile saved before outputs existed keeps making pictures, except
+// Document, which becomes the searchable PDF it was meant to be.
+func TestProfilesWrittenBeforeOutputsKeepWhatTheyMade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	old := "[[profile]]\nid = \"document\"\nname = \"Document\"\nsource = \"feeder\"\ncolor = \"grey\"\nresolution = 300\n\n" +
+		"[[profile]]\nid = \"letters\"\nname = \"Letters\"\nsource = \"feeder\"\ncolor = \"grey\"\nresolution = 200\n"
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	b := profilebus.New(profilebus.Config{Store: profilefile.New(path)})
+
+	doc, _ := b.Profile(profilebus.DocumentID)
+	letters, _ := b.Profile("letters")
+
+	if doc.Output != profilebus.PDF || !doc.OCR {
+		t.Errorf("Document: %+v", doc)
+	}
+
+	if letters.Output != profilebus.Pictures || letters.OCR || len(letters.Languages) != 3 {
+		t.Errorf("Letters: %+v", letters)
+	}
+}
+
+// Only a PDF is read; the languages keep their order, each once.
+func TestOnlyAPDFIsReadInTheLanguagesGiven(t *testing.T) {
+	b, _ := setup(t)
+
+	img, _ := b.Profile(profilebus.ImageID)
+	img.OCR = true
+
+	saved, err := b.Save(img)
+	if err != nil || saved.OCR {
+		t.Fatalf("pictures read: %+v %v", saved, err)
+	}
+
+	doc, _ := b.Profile(profilebus.DocumentID)
+	doc.Languages = []string{"spa", "eng", "spa"}
+
+	if saved, err = b.Save(doc); err != nil || !slices.Equal(saved.Languages, []string{"spa", "eng"}) {
+		t.Fatalf("languages %q %v", saved.Languages, err)
+	}
 }

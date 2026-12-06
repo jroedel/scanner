@@ -53,6 +53,7 @@ import (
 	"github.com/jroedel/scanner/business/domain/scan/scanbus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/business/domain/update/updatebus"
+	"github.com/jroedel/scanner/foundation/ocr"
 	"github.com/jroedel/scanner/foundation/web"
 )
 
@@ -102,6 +103,10 @@ type Config struct {
 	Scans    *scanbus.Business
 	Profiles *profilebus.Business
 	Desktop  scanapp.Desktop
+
+	// FindOCR finds Tesseract, for Settings and the profile form
+	// (foundation/ocr.Find).
+	FindOCR func(ctx context.Context) (ocr.Tesseract, error)
 }
 
 // New builds the handler.
@@ -133,6 +138,7 @@ func New(cfg Config) (http.Handler, error) {
 		Profiles: cfg.Profiles,
 		Scanners: cfg.Scanners,
 		ScansDir: cfg.ScansDir,
+		FindOCR:  cfg.FindOCR,
 	})
 	if err != nil {
 		return nil, err
@@ -143,6 +149,7 @@ func New(cfg Config) (http.Handler, error) {
 		ConfigFile: cfg.ConfigFile,
 		DataDir:    cfg.DataDir,
 		ScansDir:   cfg.ScansDir,
+		FindOCR:    cfg.FindOCR,
 		CloseAfter: cfg.CloseAfter,
 		Updates:    cfg.Updates,
 		Context:    cfg.Context,

@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,15 +20,23 @@ import (
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/foundation/escl"
 	"github.com/jroedel/scanner/foundation/escl/escltest"
+	"github.com/jroedel/scanner/foundation/ocr"
 )
 
 // Every test scans from escltest, the fake scanner on loopback, and never
 // from a real one (CLAUDE.md, section 6).
 
-// The two preloaded profiles, as they came: on the default scanner.
+// The two preloaded profiles, as they came: on the default scanner. Most
+// tests keep Document's pages as pictures, so that each page can be looked
+// at; the PDF has tests of its own (pdfDocument).
 var (
-	document, _ = profilebus.Default(profilebus.DocumentID)
-	image, _    = profilebus.Default(profilebus.ImageID)
+	document = func() profilebus.Profile {
+		p, _ := profilebus.Default(profilebus.DocumentID)
+		p.Output, p.OCR = profilebus.Pictures, false
+		return p
+	}()
+	pdfDocument, _ = profilebus.Default(profilebus.DocumentID)
+	image, _       = profilebus.Default(profilebus.ImageID)
 )
 
 // on is p on the scanner id.
@@ -112,6 +122,13 @@ type harness struct {
 func setup(t *testing.T, wrap func(scanbus.ESCL) scanbus.ESCL) harness {
 	t.Helper()
 
+	return setupOCR(t, wrap, func(context.Context) (ocr.Tesseract, error) { return ocr.Tesseract{}, ocr.ErrNotInstalled })
+}
+
+// setupOCR is setup with find as the way to Tesseract.
+func setupOCR(t *testing.T, wrap func(scanbus.ESCL) scanbus.ESCL, find func(context.Context) (ocr.Tesseract, error)) harness {
+	t.Helper()
+
 	fake := escltest.New()
 	t.Cleanup(fake.Close)
 
@@ -135,6 +152,10 @@ func setup(t *testing.T, wrap func(scanbus.ESCL) scanbus.ESCL) harness {
 		},
 		Now:  func() time.Time { return at },
 		Wake: time.Millisecond,
+
+		// No Tesseract unless a test asks for one (setupOCR): what each
+		// test gets doesn't depend on the computer it runs on.
+		OCR: find,
 	})
 
 	return h
@@ -602,5 +623,207 @@ func TestAProfileChoosesItsScannerAndItsFolder(t *testing.T) {
 
 	if got := h.files(t); len(got) != 0 {
 		t.Fatalf("the scans folder got %q", got)
+	}
+}
+
+// --- the PDF ----------------------------------------------------------------------
+
+// fakeTesseract is a script standing in for Tesseract that runs body, with
+// English and Spanish installed.
+func fakeTesseract(t *testing.T, body string) func(context.Context) (ocr.Tesseract, error) {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "tesseract")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	return func(context.Context) (ocr.Tesseract, error) {
+		return ocr.Tesseract{Path: path, Version: "5.5.0", Languages: []string{"eng", "spa"}}, nil
+	}
+}
+
+// pdfPages is how many pages the PDF at path has.
+func pdfPages(t *testing.T, path string) int {
+	t.Helper()
+
+	b, err := os.ReadFile(path)
+	if err != nil || !strings.HasPrefix(string(b), "%PDF-") {
+		t.Fatalf("%s isn't a PDF: %v", filepath.Base(path), err)
+	}
+
+	m := regexp.MustCompile(`/Count (\d+)`).FindStringSubmatch(string(b))
+	if m == nil {
+		t.Fatalf("%s has no page count", filepath.Base(path))
+	}
+
+	n, _ := strconv.Atoi(m[1])
+
+	return n
+}
+
+// Without Tesseract, Document still makes one PDF of every page, says why
+// it can't be searched, and keeps no pictures.
+func TestDocumentMakesOnePDFEvenWithoutTesseract(t *testing.T) {
+	h := setup(t, nil)
+	h.fake.LoadFeeder(2)
+
+	started, err := h.bus.Start(t.Context(), pdfDocument)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := h.wait(t, started.ID)
+	if s.State != scanbus.Done || s.Pages != 4 {
+		t.Fatalf("over: %+v", s)
+	}
+
+	if got := bases(s.Files); !slices.Equal(got, []string{"2026-12-05 14.32 Document.pdf"}) {
+		t.Fatalf("files %q", got)
+	}
+
+	if n := pdfPages(t, s.Files[0]); n != 4 {
+		t.Fatalf("the PDF has %d pages, want 4", n)
+	}
+
+	if !slices.ContainsFunc(s.Notes, func(n string) bool { return strings.HasPrefix(n, "Tesseract isn't installed") }) {
+		t.Errorf("notes %q", s.Notes)
+	}
+
+	if got := h.files(t); len(got) != 1 {
+		t.Fatalf("the folder holds %q: pictures or temporary files were left", got)
+	}
+}
+
+// With Tesseract, the PDF is Tesseract's, read in the profile's languages it
+// has; the missing one is said.
+func TestDocumentIsReadInTheLanguagesTesseractHas(t *testing.T) {
+	// The fake writes a PDF where it is told to and records what it was
+	// asked: the list of pages, and the languages and resolution.
+	log := filepath.Join(t.TempDir(), "asked")
+	h := setupOCR(t, nil, fakeTesseract(t, `echo "$@" > `+log+`; printf '%%PDF-1.5 fake /Count 2' > "$2.pdf"`))
+	h.fake.SimplexOnly()
+	h.fake.LoadFeeder(2)
+
+	started, err := h.bus.Start(t.Context(), pdfDocument)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := h.wait(t, started.ID)
+	if s.State != scanbus.Done || len(s.Files) != 1 || pdfPages(t, s.Files[0]) != 2 {
+		t.Fatalf("over: %+v", s)
+	}
+
+	asked, _ := os.ReadFile(log)
+	if !strings.Contains(string(asked), "-l eng+spa --dpi 300 pdf") {
+		t.Errorf("Tesseract was asked %q", asked)
+	}
+
+	want := "Tesseract can't read German yet, so the PDF was read in English and Spanish only. Settings says how to add it."
+	if !slices.Contains(s.Notes, want) {
+		t.Errorf("notes %q, want %q", s.Notes, want)
+	}
+
+	if got := h.files(t); len(got) != 1 {
+		t.Fatalf("the folder holds %q", got)
+	}
+}
+
+// Tesseract failing still leaves a PDF, without text, and says why.
+func TestATesseractThatFailsStillLeavesAPDF(t *testing.T) {
+	h := setupOCR(t, nil, fakeTesseract(t, `echo "Error opening data file" >&2; exit 1`))
+	h.fake.LoadFeeder(1)
+
+	started, err := h.bus.Start(t.Context(), pdfDocument)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := h.wait(t, started.ID)
+	if s.State != scanbus.Done || len(s.Files) != 1 || pdfPages(t, s.Files[0]) != 2 {
+		t.Fatalf("over: %+v", s)
+	}
+
+	if !slices.ContainsFunc(s.Notes, func(n string) bool {
+		return strings.Contains(n, "couldn't make the PDF searchable") && strings.Contains(n, "Error opening data file")
+	}) {
+		t.Errorf("notes %q", s.Notes)
+	}
+}
+
+// Cancel while the PDF is being read stops Tesseract and keeps nothing.
+func TestCancelWhileReadingKeepsNothing(t *testing.T) {
+	h := setupOCR(t, nil, fakeTesseract(t, `exec sleep 30`))
+	h.fake.LoadFeeder(1)
+
+	started, err := h.bus.Start(t.Context(), pdfDocument)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if s, _ := h.bus.Scan(started.ID); s.Step == scanbus.Reading {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatal("the scan never got to reading")
+		}
+	}
+
+	time.Sleep(50 * time.Millisecond) // Tesseract started
+	h.bus.Cancel(started.ID)
+
+	s := h.wait(t, started.ID)
+	if s.State != scanbus.Cancelled || len(s.Files) != 0 {
+		t.Fatalf("over: %+v", s)
+	}
+
+	if got := h.files(t); len(got) != 0 {
+		t.Fatalf("a cancelled scan left %q", got)
+	}
+}
+
+// A jam keeps the pages that came as the profile makes them: a PDF.
+func TestAJamKeepsThePagesThatCameAsAPDF(t *testing.T) {
+	h := setup(t, nil)
+	h.fake.SimplexOnly()
+	h.fake.LoadFeeder(5)
+	h.fake.JamAfter(2)
+
+	started, err := h.bus.Start(t.Context(), pdfDocument)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := h.wait(t, started.ID)
+	if s.State != scanbus.Failed || len(s.Files) != 1 || pdfPages(t, s.Files[0]) != 2 || !strings.Contains(s.Problem, "after page 2") {
+		t.Fatalf("over: %+v", s)
+	}
+}
+
+// The real Tesseract, where it is installed with English (CI installs it).
+func TestTheRealTesseractMakesTheScanAPDF(t *testing.T) {
+	tess, err := ocr.Find(t.Context())
+	if err != nil || !tess.Has("eng") {
+		t.Skip("Tesseract with English isn't installed here:", err)
+	}
+
+	h := setupOCR(t, nil, ocr.Find)
+	h.fake.SimplexOnly()
+	h.fake.LoadFeeder(2)
+
+	p := pdfDocument
+	p.Languages = []string{"eng"}
+
+	started, err := h.bus.Start(t.Context(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := h.wait(t, started.ID)
+	if s.State != scanbus.Done || len(s.Files) != 1 || pdfPages(t, s.Files[0]) != 2 || len(s.Notes) > 1 {
+		t.Fatalf("over: %+v", s)
 	}
 }

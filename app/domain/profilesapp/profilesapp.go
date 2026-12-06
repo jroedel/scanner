@@ -21,9 +21,12 @@ import (
 	"strconv"
 	"strings"
 
+	"context"
 	"github.com/jroedel/scanner/app/sdk/page"
 	"github.com/jroedel/scanner/business/domain/profile/profilebus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
+	"github.com/jroedel/scanner/foundation/ocr"
+	"time"
 )
 
 //go:embed templates
@@ -38,6 +41,10 @@ type Config struct {
 	// ScansDir is the scans folder, which a profile with no folder of its
 	// own saves into: said on the page.
 	ScansDir string
+
+	// FindOCR finds Tesseract, to mark the languages it can't read yet.
+	// Nil marks none.
+	FindOCR func(ctx context.Context) (ocr.Tesseract, error)
 }
 
 // App holds the handlers.
@@ -185,6 +192,8 @@ type editView struct {
 	Sources     []choice
 	Colors      []choice
 	Resolutions []choice
+	Makes       []choice
+	Languages   []choice
 	ScansDir    string
 
 	Error string
@@ -214,7 +223,19 @@ func (a *App) Save(w http.ResponseWriter, r *http.Request) {
 		Source:     profilebus.Source(r.PostFormValue("source")),
 		Color:      profilebus.Color(r.PostFormValue("color")),
 		Resolution: res,
+		Languages:  r.PostForm["languages"],
 		Folder:     r.PostFormValue("folder"),
+	}
+
+	// One choice on the form, two settings: what it makes, and whether a
+	// PDF is read.
+	switch r.PostFormValue("makes") {
+	case makesSearchable:
+		p.Output, p.OCR = profilebus.PDF, true
+	case makesPDF:
+		p.Output = profilebus.PDF
+	case makesPictures:
+		p.Output = profilebus.Pictures
 	}
 
 	_, err := a.cfg.Profiles.Save(p)
@@ -268,7 +289,61 @@ func (a *App) edit(w http.ResponseWriter, r *http.Request, status int, p profile
 		v.Resolutions = append(v.Resolutions, choice{Value: strconv.Itoa(n), Words: strconv.Itoa(n) + " dpi", Chosen: n == p.Resolution})
 	}
 
+	makes := makesPictures
+	if p.Output == profilebus.PDF {
+		makes = map[bool]string{true: makesSearchable, false: makesPDF}[p.OCR]
+	}
+
+	for _, m := range []choice{
+		{Value: makesSearchable, Words: "A searchable PDF: one file, its text read so it can be searched and copied"},
+		{Value: makesPDF, Words: "A PDF: one file, the pages as pictures"},
+		{Value: makesPictures, Words: "A picture a page, as the scanner sends it (JPEG)"},
+	} {
+		m.Chosen = m.Value == makes
+		v.Makes = append(v.Makes, m)
+	}
+
+	v.Languages = a.languages(r.Context(), p.Languages)
+
 	a.cfg.Render.Render(w, r, status, "profile", v)
+}
+
+// The form's values for what a profile makes.
+const (
+	makesSearchable = "searchable-pdf"
+	makesPDF        = "pdf"
+	makesPictures   = "pictures"
+)
+
+// languages are the languages a form offers to read a PDF in: the default
+// three, those Tesseract has, and any the profile names; each marked when
+// Tesseract can't read it yet. The profile's own first, in its order.
+func (a *App) languages(ctx context.Context, chosen []string) []choice {
+	var tess ocr.Tesseract
+	if a.cfg.FindOCR != nil {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		tess, _ = a.cfg.FindOCR(ctx)
+		cancel()
+	}
+
+	codes := slices.Clone(chosen)
+	for _, l := range slices.Concat(profilebus.DefaultLanguages, tess.Languages) {
+		if !slices.Contains(codes, l) {
+			codes = append(codes, l)
+		}
+	}
+
+	out := make([]choice, 0, len(codes))
+	for _, l := range codes {
+		words := ocr.Name(l)
+		if tess.Path != "" && !tess.Has(l) {
+			words += " (not installed: Settings says how to add it)"
+		}
+
+		out = append(out, choice{Value: l, Words: words, Chosen: slices.Contains(chosen, l)})
+	}
+
+	return out
 }
 
 // --- small things ---------------------------------------------------------------

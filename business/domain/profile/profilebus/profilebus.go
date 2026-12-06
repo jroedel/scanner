@@ -58,6 +58,27 @@ const (
 // Colors is every colour, in the order a form lists them.
 var Colors = []Color{Colour, Grey, BlackAndWhite}
 
+// Output is what a scan makes.
+type Output string
+
+const (
+	// PDF is one PDF of every page; searchable when the profile reads
+	// them (OCR).
+	PDF Output = "pdf"
+
+	// Pictures is a file per page, as the scanner sent it: JPEG, or PNG
+	// from a scanner that sends only that (docs/07, "Images").
+	Pictures Output = "jpeg"
+)
+
+// Outputs is every output, in the order a form lists them.
+var Outputs = []Output{PDF, Pictures}
+
+// DefaultLanguages are those a PDF is read in unless a profile says others:
+// English, Spanish and German (Jeff, 5 Dec 2026; docs/07). Tesseract's
+// codes.
+var DefaultLanguages = []string{"eng", "spa", "deu"}
+
 // Resolutions are those a form offers. A scanner that offers none of them
 // gets the nearest it does, and the scan says so (scanbus).
 var Resolutions = []int{100, 150, 200, 300, 400, 600, 1200}
@@ -74,6 +95,12 @@ type Profile struct {
 	Color      Color
 	Resolution int // dots per inch
 
+	// Output is what it makes; OCR, for a PDF, whether its pages are read
+	// so it can be searched, in Languages (Tesseract's codes, "eng").
+	Output    Output
+	OCR       bool
+	Languages []string
+
 	// Folder is where its scans are saved, an absolute path, or empty for
 	// the scans folder.
 	Folder string
@@ -86,7 +113,19 @@ type Profile struct {
 // the feeder, in grey, at 300 dpi." Under its button, and on the Profiles
 // page.
 func (p Profile) Describe() string {
-	return fmt.Sprintf("%s, in %s, at %d dpi.", SourceWords[p.Source], ColorWords[p.Color], p.Resolution)
+	return fmt.Sprintf("%s, in %s, at %d dpi, %s.", SourceWords[p.Source], ColorWords[p.Color], p.Resolution, p.makes())
+}
+
+// makes is what it makes, as Describe ends.
+func (p Profile) makes() string {
+	switch {
+	case p.Output == Pictures:
+		return "as a picture a page"
+	case p.OCR:
+		return "as a searchable PDF"
+	}
+
+	return "as a PDF"
 }
 
 // SourceWords and ColorWords are a profile's settings as a person says
@@ -116,8 +155,8 @@ const (
 )
 
 var preloaded = []Profile{
-	{ID: DocumentID, Name: "Document", Source: FeederBothSides, Color: Grey, Resolution: 300},
-	{ID: ImageID, Name: "Image", Source: Glass, Color: Colour, Resolution: 600},
+	{ID: DocumentID, Name: "Document", Source: FeederBothSides, Color: Grey, Resolution: 300, Output: PDF, OCR: true, Languages: DefaultLanguages},
+	{ID: ImageID, Name: "Image", Source: Glass, Color: Colour, Resolution: 600, Output: Pictures},
 }
 
 // Default is the preloaded profile id as it came.
@@ -127,7 +166,10 @@ func Default(id string) (Profile, bool) {
 		return Profile{}, false
 	}
 
-	return preloaded[i], true
+	p := preloaded[i]
+	p.Languages = slices.Clone(p.Languages)
+
+	return p, true
 }
 
 // Storer keeps the profiles.
@@ -211,7 +253,28 @@ func (b *Business) load() ([]Profile, error) {
 
 	for i, p := range preloaded {
 		if !slices.ContainsFunc(list, func(q Profile) bool { return q.ID == p.ID }) {
+			p.Languages = slices.Clone(p.Languages)
 			list = slices.Insert(list, min(i, len(list)), p)
+		}
+	}
+
+	// A profile written before outputs existed (milestone 4) keeps what it
+	// made then: pictures. Document, which was to be a searchable PDF all
+	// along, becomes one.
+	for i := range list {
+		if list[i].Output != "" {
+			continue
+		}
+
+		list[i].Output = Pictures
+		if list[i].ID == DocumentID {
+			list[i].Output, list[i].OCR = PDF, true
+		}
+	}
+
+	for i := range list {
+		if len(list[i].Languages) == 0 {
+			list[i].Languages = slices.Clone(DefaultLanguages)
 		}
 	}
 
@@ -453,6 +516,33 @@ func (b *Business) valid(p Profile, list []Profile) (Profile, error) {
 		return p, Invalid{"color", "Choose colour, grey, or black and white."}
 	}
 
+	if !slices.Contains(Outputs, p.Output) {
+		return p, Invalid{"output", "Choose what it makes: a PDF, or a picture a page."}
+	}
+
+	if p.Output != PDF {
+		p.OCR = false // only a PDF is read
+	}
+
+	// In the order given, which Tesseract reads as most likely first; each
+	// once.
+	var langs []string
+	for _, l := range p.Languages {
+		if validLanguage(l) && !slices.Contains(langs, l) {
+			langs = append(langs, l)
+		}
+	}
+
+	p.Languages = langs
+
+	if p.OCR && len(p.Languages) == 0 {
+		return p, Invalid{"languages", "Choose at least one language for the PDF to be read in."}
+	}
+
+	if len(p.Languages) == 0 {
+		p.Languages = slices.Clone(DefaultLanguages)
+	}
+
 	if p.Resolution < 50 || p.Resolution > 2400 {
 		return p, Invalid{"resolution", "Choose a resolution between 50 and 2400 dpi; 300 is usual for documents."}
 	}
@@ -495,4 +585,20 @@ func (b *Business) folder(typed string) (string, error) {
 	}
 
 	return filepath.Clean(typed), nil
+}
+
+// validLanguage is a Tesseract language code: "eng", "chi_sim". Anything
+// else would be passed to Tesseract as part of an argument.
+func validLanguage(l string) bool {
+	if l == "" || len(l) > 20 {
+		return false
+	}
+
+	for _, r := range l {
+		if (r < 'a' || r > 'z') && r != '_' {
+			return false
+		}
+	}
+
+	return true
 }

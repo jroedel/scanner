@@ -54,8 +54,9 @@ profile or a setting, quit.
   down, Hide or Show, New from this (a new profile is always a copy), and
   Delete, or Reset to defaults for the two that came with Scanner.
 - **Settings**: keep open or idle time; the scans folder (shown; set in the
-  config file for now); Tesseract found or not; updates (version, last
-  check, Update now).
+  config file for now); Tesseract found or not, its languages, and the
+  line to install what is missing (built); updates (version, last check,
+  Update now).
 
 ## Open questions
 

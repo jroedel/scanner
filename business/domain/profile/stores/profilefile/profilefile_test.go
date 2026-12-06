@@ -3,7 +3,7 @@ package profilefile_test
 import (
 	"os"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -29,8 +29,9 @@ func TestProfilesSurviveTheFileAndLeaveTheRestAlone(t *testing.T) {
 	}
 
 	want := []profilebus.Profile{
-		{ID: "document", Name: "Letters", Scanner: "office", Source: profilebus.FeederBothSides, Color: profilebus.Grey, Resolution: 300, Folder: "/home/someone/Letters"},
-		{ID: "image", Name: "Image", Source: profilebus.Glass, Color: profilebus.Colour, Resolution: 600, Hidden: true},
+		{ID: "document", Name: "Letters", Scanner: "office", Source: profilebus.FeederBothSides, Color: profilebus.Grey, Resolution: 300,
+			Output: profilebus.PDF, OCR: true, Languages: []string{"eng", "deu"}, Folder: "/home/someone/Letters"},
+		{ID: "image", Name: "Image", Source: profilebus.Glass, Color: profilebus.Colour, Resolution: 600, Output: profilebus.Pictures, Hidden: true},
 	}
 
 	if err := f.Save(want); err != nil {
@@ -38,7 +39,7 @@ func TestProfilesSurviveTheFileAndLeaveTheRestAlone(t *testing.T) {
 	}
 
 	got, err := f.Load()
-	if err != nil || !slices.Equal(got, want) {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got  %+v\nwant %+v (%v)", got, want, err)
 	}
 

@@ -31,6 +31,20 @@
 {{end}}
 {{end}}
 
+<h2>Searchable PDFs</h2>
+{{with .OCR}}
+{{if .Problem}}<p class="notice">{{.Problem}}</p>
+{{else if .Installed}}
+<p>Tesseract {{.Version}} is installed: PDFs can be searched.{{if .Reads}} It reads {{.Reads}}.{{end}}</p>
+{{if .Missing}}<p class="notice">It can't read {{.Missing}} yet. To add {{if .Several}}them{{else}}it{{end}}, run this in a terminal:</p>
+<pre><code>{{.Install}}</code></pre>{{end}}
+{{else if .Install}}
+<p class="notice">Tesseract isn't installed, so PDFs are made without text to search. To install it, with English, Spanish and German, run this in a terminal:</p>
+<pre><code>{{.Install}}</code></pre>
+{{end}}
+{{if .Install}}<p class="hint">Scanner finds it by itself, without restarting.</p>{{end}}
+{{end}}
+
 <h2>Scans</h2>
 <dl class="facts">
 <dt>Saved in</dt><dd>{{.Scans}}</dd>
