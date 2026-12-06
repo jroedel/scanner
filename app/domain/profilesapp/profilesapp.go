@@ -225,6 +225,8 @@ func (a *App) Save(w http.ResponseWriter, r *http.Request) {
 		Resolution: res,
 		Languages:  r.PostForm["languages"],
 		Folder:     r.PostFormValue("folder"),
+
+		StartWhenLoaded: r.PostFormValue("start_when_loaded") == "on",
 	}
 
 	// One choice on the form, two settings: what it makes, and whether a

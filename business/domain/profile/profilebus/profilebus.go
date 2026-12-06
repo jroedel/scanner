@@ -107,6 +107,13 @@ type Profile struct {
 
 	// Hidden is a button not shown on the Scan page.
 	Hidden bool
+
+	// StartWhenLoaded is a profile that starts by itself when paper is
+	// put in its scanner's feeder (docs/05, "Start when paper is loaded";
+	// Jeff, 5 Dec 2026): off unless chosen, for a feeder profile only, one
+	// per scanner. A hidden profile doesn't: nothing on the Scan page would
+	// say what started.
+	StartWhenLoaded bool
 }
 
 // Describe is what p scans, in a sentence: "Both sides of every sheet in
@@ -346,6 +353,7 @@ func (b *Business) Copy(id string) (Profile, error) {
 		made = list[i]
 		made.ID = strings.ToLower(rand.Text()[:8])
 		made.Hidden = false
+		made.StartWhenLoaded = false // one per scanner: the original keeps it
 		made.Name = freeName(list, "Copy of "+list[i].Name)
 
 		return slices.Insert(list, i+1, made), nil
@@ -545,6 +553,22 @@ func (b *Business) valid(p Profile, list []Profile) (Profile, error) {
 
 	if p.Resolution < 50 || p.Resolution > 2400 {
 		return p, Invalid{"resolution", "Choose a resolution between 50 and 2400 dpi; 300 is usual for documents."}
+	}
+
+	if p.StartWhenLoaded {
+		if p.Source == Glass {
+			return p, Invalid{"start", "Only a profile that scans from the feeder can start when paper is put in it."}
+		}
+
+		// One per scanner, or two scans would race for the same paper.
+		// Profiles naming the default scanner in two ways ("the default"
+		// and its name) can't be told apart here; the watch takes the
+		// first of them (scanbus, Watch).
+		if i := slices.IndexFunc(list, func(q Profile) bool {
+			return q.ID != p.ID && q.StartWhenLoaded && q.Scanner == p.Scanner
+		}); i >= 0 {
+			return p, Invalid{"start", list[i].Name + " already starts by itself when paper is put in that scanner's feeder. Turn it off there first."}
+		}
 	}
 
 	folder, err := b.folder(p.Folder)

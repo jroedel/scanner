@@ -117,12 +117,13 @@ func New(cfg Config) (http.Handler, error) {
 	}
 
 	scan, err := scanapp.New(scanapp.Config{
-		Render:   cfg.Render,
-		Scanners: cfg.Scanners,
-		Scans:    cfg.Scans,
-		Profiles: cfg.Profiles,
-		Desktop:  cfg.Desktop,
-		Context:  cfg.Context,
+		Render:     cfg.Render,
+		Scanners:   cfg.Scanners,
+		Scans:      cfg.Scans,
+		Profiles:   cfg.Profiles,
+		Desktop:    cfg.Desktop,
+		Context:    cfg.Context,
+		CloseAfter: cfg.CloseAfter,
 	})
 	if err != nil {
 		return nil, err

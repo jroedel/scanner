@@ -14,6 +14,7 @@
 //	languages  = ["eng", "spa", "deu"] # Tesseract's codes
 //	folder     = ""                    # empty: the scans folder
 //	hidden     = false
+//	start_when_loaded = false          # starts by itself when paper is put in the feeder
 //
 // Written by the program; config.example.toml documents it.
 package profilefile
@@ -44,6 +45,7 @@ type row struct {
 	Languages  []string `toml:"languages,omitempty"`
 	Folder     string   `toml:"folder,omitempty"`
 	Hidden     bool     `toml:"hidden,omitempty"`
+	Start      bool     `toml:"start_when_loaded,omitempty"`
 }
 
 // Load reads the profiles; none when the file or the key isn't there.
@@ -66,7 +68,7 @@ func (f *File) Load() ([]profilebus.Profile, error) {
 			ID: r.ID, Name: r.Name, Scanner: r.Scanner,
 			Source: profilebus.Source(r.Source), Color: profilebus.Color(r.Color), Resolution: r.Resolution,
 			Output: profilebus.Output(r.Output), OCR: r.OCR, Languages: r.Languages,
-			Folder: r.Folder, Hidden: r.Hidden,
+			Folder: r.Folder, Hidden: r.Hidden, StartWhenLoaded: r.Start,
 		})
 	}
 
@@ -82,7 +84,7 @@ func (f *File) Save(list []profilebus.Profile) error {
 			ID: p.ID, Name: p.Name, Scanner: p.Scanner,
 			Source: string(p.Source), Color: string(p.Color), Resolution: p.Resolution,
 			Output: string(p.Output), OCR: p.OCR, Languages: p.Languages,
-			Folder: p.Folder, Hidden: p.Hidden,
+			Folder: p.Folder, Hidden: p.Hidden, Start: p.StartWhenLoaded,
 		})
 	}
 

@@ -177,6 +177,11 @@ func start(opt options, stdout, stderr io.Writer) (*relaunch, error) {
 		Log:      log,
 	})
 
+	// The feeder watch: a profile that chose to starts by itself when paper
+	// is put in its scanner's feeder (docs/05). Asks only about scanners a
+	// profile watches, and nothing at all when none does.
+	go scans.Watch(ctx, profiles, scanners, scanbus.WatchEvery)
+
 	// Find the added scanners again by their UUIDs, once, in the
 	// background: an address DHCP moved overnight is right before anyone
 	// presses a button (docs/04, "Knowing one again").

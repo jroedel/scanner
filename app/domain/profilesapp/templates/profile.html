@@ -38,6 +38,12 @@
 <p class="hint">300 dpi is usual for documents, 600 for photos. A scanner that doesn't offer it scans at the nearest it does, and says so.</p>
 </div>
 
+<fieldset{{if eq .Field "start"}} aria-invalid="true"{{end}}>
+<legend>Starting</legend>
+<label><input type="checkbox" name="start_when_loaded"{{if .StartWhenLoaded}} checked{{end}}> Start by itself when paper is put in the feeder</label>
+<p class="hint">Scanner looks at the feeder every 10 seconds while it is open, and starts when paper goes in: not for paper already there. For a profile that scans from the feeder; one per scanner.</p>
+</fieldset>
+
 <div class="field">
 <label for="folder">Folder</label>
 <input type="text" id="folder" name="folder" value="{{.Folder}}" placeholder="{{.ScansDir}}"{{if eq .Field "folder"}} aria-invalid="true" autofocus{{end}}>

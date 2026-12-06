@@ -4,6 +4,7 @@
 <h1>Scan</h1>
 {{with .Data}}
 {{if .Error}}<p class="notice" role="alert">{{.Error}}</p>{{end}}
+<span data-latest="{{.Latest}}" hidden></span>
 {{if .Scanners}}
 {{if .Buttons}}
 <div class="presets">
@@ -11,10 +12,11 @@
 <form method="post" action="/scans">
 <input type="hidden" name="form_token" value="{{$.FormToken}}">
 <input type="hidden" name="profile" value="{{.ID}}">
-<button type="submit" class="preset"><span class="preset-name">{{.Name}}</span><span class="preset-words">{{.Words}}</span><span class="preset-words">On {{.Scanner}}, into {{.Folder}}.</span></button>
+<button type="submit" class="preset"><span class="preset-name">{{.Name}}</span><span class="preset-words">{{.Words}}</span><span class="preset-words">On {{.Scanner}}, into {{.Folder}}.</span>{{if .Watching}}<span class="preset-words preset-watch">Starts by itself when paper is put in the feeder.</span>{{end}}</button>
 </form>
 {{end}}
 </div>
+{{if .Closes}}<p class="notice">{{.Closes}}</p>{{end}}
 <p class="hint"><a href="/profiles">Change these buttons, or make your own</a></p>
 {{end}}
 

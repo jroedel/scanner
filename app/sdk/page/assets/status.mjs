@@ -9,6 +9,10 @@
 // program doesn't count these requests as someone using it
 // (app/sdk/presence, Ignore), so a page left open doesn't keep it running.
 
+// A scan started without a click (the feeder watch, docs/05) shows up as
+// a newer scan in the report than the page was made with: the page then
+// loads again, to show it.
+
 export const statusPath = "/scan/status"; // app/domain/scanapp, StatusPath
 export const every = 10_000; // ms
 
@@ -27,7 +31,15 @@ export function apply(find, report) {
   }
 }
 
+// newScan reports whether the report names a newest scan other than the
+// one the page was made with ("" for none).
+export function newScan(madeWith, report) {
+  return typeof report?.latest === "string" && report.latest !== "" && report.latest !== madeWith;
+}
+
 if (typeof document !== "undefined" && document.querySelector("[data-scanner]")) {
+  const madeWith = document.querySelector("[data-latest]")?.dataset.latest ?? "";
+
   const find = (id) => {
     const card = document.querySelector(`[data-scanner="${CSS.escape(id)}"]`);
     if (!card) return null;
@@ -43,7 +55,14 @@ if (typeof document !== "undefined" && document.querySelector("[data-scanner]"))
 
     try {
       const r = await fetch(statusPath, { headers: { Accept: "application/json" }, cache: "no-store" });
-      if (r.ok) apply(find, await r.json());
+      if (r.ok) {
+        const report = await r.json();
+        if (newScan(madeWith, report)) {
+          location.reload();
+          return;
+        }
+        apply(find, report);
+      }
     } catch {
       // The program is away (restarting, or closed); the page's open
       // connection says so (app.mjs). Ask again next time.

@@ -67,6 +67,10 @@ type Config struct {
 	// Context is the program's own: a scan outlives the request that
 	// started it.
 	Context context.Context
+
+	// CloseAfter is the idle time, 0 for "keep it open": the feeder watch
+	// stops when the program closes, which the Scan page says.
+	CloseAfter time.Duration
 }
 
 // App holds the handlers.
@@ -109,11 +113,14 @@ type buttonView struct {
 	ID, Name, Words string
 	Scanner         string // the scanner's name
 	Folder          string
+	Watching        bool // starts by itself when paper is put in the feeder
 }
 
 type scanView struct {
 	Scanners []scannerView // the default first
 	Buttons  []buttonView
+	Latest   string // the newest scan's ID: the page's script reloads when another is newer
+	Closes   string // when a profile watches the feeder and the program would close
 	Recent   []scanSummary
 	Folder   string
 	Error    string
@@ -139,12 +146,24 @@ func (a *App) home(w http.ResponseWriter, r *http.Request, status int, problem s
 		}
 
 		for _, p := range profiles {
+			watching := p.StartWhenLoaded && p.Source != profilebus.Glass
+
 			v.Buttons = append(v.Buttons, buttonView{
 				ID: p.ID, Name: p.Name, Words: p.Describe(),
-				Scanner: scannerName(list, p.Scanner),
-				Folder:  cmp.Or(p.Folder, a.cfg.Scans.Folder()),
+				Scanner:  scannerName(list, p.Scanner),
+				Folder:   cmp.Or(p.Folder, a.cfg.Scans.Folder()),
+				Watching: watching,
 			})
+
+			if watching && a.cfg.CloseAfter > 0 {
+				v.Closes = "Scanner closes after " + span(a.cfg.CloseAfter) + " with nothing done, and stops watching the feeder until it is opened again. " +
+					"To watch it all day, set close_after = \"0\" in the settings file: Scanner then stays open until you choose Quit."
+			}
 		}
+	}
+
+	if recent := a.cfg.Scans.Recent(); len(recent) > 0 {
+		v.Latest = recent[0].ID
 	}
 
 	for _, s := range a.cfg.Scans.Recent() {
@@ -180,9 +199,15 @@ func (a *App) Status(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	var latest string
+	if recent := a.cfg.Scans.Recent(); len(recent) > 0 {
+		latest = recent[0].ID
+	}
+
 	writeJSON(w, struct {
 		Scanners []statusJSON `json:"scanners"`
-	}{out})
+		Latest   string       `json:"latest"`
+	}{out, latest})
 }
 
 // scanners is the added scanners, the default first, each asked how it is.
@@ -386,6 +411,15 @@ func (a *App) onDesktop(w http.ResponseWriter, r *http.Request, do func(files []
 }
 
 // --- words ----------------------------------------------------------------------
+
+// span is a length of time as a person says it: "2 hours", "90 minutes".
+func span(d time.Duration) string {
+	if d >= time.Hour && d%time.Hour == 0 {
+		return strconv.Itoa(int(d/time.Hour)) + map[bool]string{true: " hour", false: " hours"}[d == time.Hour]
+	}
+
+	return strconv.Itoa(int(d.Round(time.Minute)/time.Minute)) + " minutes"
+}
 
 // scannerName is the name of the scanner id, or of the default scanner when
 // id is empty or names none.

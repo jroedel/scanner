@@ -310,3 +310,37 @@ func TestOnlyAPDFIsReadInTheLanguagesGiven(t *testing.T) {
 		t.Fatalf("languages %q %v", saved.Languages, err)
 	}
 }
+
+// Starting when paper is loaded: a feeder profile only, one per scanner,
+// and a copy doesn't take it from the original.
+func TestOneProfileStartsWhenPaperIsLoaded(t *testing.T) {
+	b, _ := setup(t)
+
+	img, _ := b.Profile(profilebus.ImageID)
+	img.StartWhenLoaded = true
+
+	_, err := b.Save(img)
+	invalid(t, err, "start", "Only a profile that scans from the feeder")
+
+	doc, _ := b.Profile(profilebus.DocumentID)
+	doc.StartWhenLoaded = true
+
+	if _, err := b.Save(doc); err != nil {
+		t.Fatal(err)
+	}
+
+	c, err := b.Copy(profilebus.DocumentID)
+	if err != nil || c.StartWhenLoaded {
+		t.Fatalf("the copy: %+v %v", c, err)
+	}
+
+	c.StartWhenLoaded = true
+	_, err = b.Save(c)
+	invalid(t, err, "start", "Document already starts by itself")
+
+	// On another scanner, it may.
+	c.Scanner = "flatbed"
+	if _, err := b.Save(c); err != nil {
+		t.Fatal(err)
+	}
+}
