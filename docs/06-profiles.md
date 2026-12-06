@@ -50,7 +50,9 @@ pages as JPEG. A file name pattern and "start when paper is loaded" wait for
 those to be decided (doc 07, doc 05).
 
 The Scan page's buttons are the profiles shown, each saying what it scans,
-on which scanner and into which folder.
+on which scanner and into which folder. The Profiles page changes them: edit
+(name, scanner, paper, colour, resolution, folder), move up and down, hide
+and show, new from this, delete (asked twice), and reset to defaults.
 
 ## Open questions
 

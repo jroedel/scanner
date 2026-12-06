@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"github.com/jroedel/scanner/app/domain/launchapp"
+	"github.com/jroedel/scanner/app/domain/profilesapp"
 	"github.com/jroedel/scanner/app/domain/scanapp"
 	"github.com/jroedel/scanner/app/domain/scannersapp"
 	"github.com/jroedel/scanner/app/domain/settingsapp"
@@ -127,6 +128,16 @@ func New(cfg Config) (http.Handler, error) {
 		return nil, err
 	}
 
+	profiles, err := profilesapp.New(profilesapp.Config{
+		Render:   cfg.Render,
+		Profiles: cfg.Profiles,
+		Scanners: cfg.Scanners,
+		ScansDir: cfg.ScansDir,
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	settings, err := settingsapp.New(settingsapp.Config{
 		Render:     cfg.Render,
 		ConfigFile: cfg.ConfigFile,
@@ -158,6 +169,16 @@ func New(cfg Config) (http.Handler, error) {
 	app.HandleFunc("POST /scanners/{id}/default", scanners.Default)
 	app.HandleFunc("POST /scanners/{id}/remove", scanners.Remove)
 	app.HandleFunc("POST /scanners/{id}/trust", scanners.Trust)
+	app.HandleFunc("GET /profiles", profiles.Profiles)
+	app.HandleFunc("GET /profiles/{id}", profiles.Profile)
+	app.HandleFunc("POST /profiles/{id}", profiles.Save)
+	app.HandleFunc("POST /profiles/{id}/copy", profiles.Copy)
+	app.HandleFunc("POST /profiles/{id}/delete", profiles.Delete)
+	app.HandleFunc("POST /profiles/{id}/reset", profiles.Reset)
+	app.HandleFunc("POST /profiles/{id}/hide", profiles.Hide)
+	app.HandleFunc("POST /profiles/{id}/show", profiles.Show)
+	app.HandleFunc("POST /profiles/{id}/up", profiles.Up)
+	app.HandleFunc("POST /profiles/{id}/down", profiles.Down)
 	app.HandleFunc("GET /settings", settings.Settings)
 	app.HandleFunc("POST /settings/update", settings.UpdateNow)
 	app.HandleFunc("GET /settings/update", settings.Updating)

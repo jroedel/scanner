@@ -394,3 +394,14 @@ button.preset {
 .files li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.25rem 0; }
 .files form.inline { margin: 0; }
 .file-name { flex: 1 1 16rem; overflow-wrap: anywhere; }
+
+/* ---------------------------------------------------------------- profiles */
+
+.tag.quiet-tag { background: var(--bg); border-color: var(--line); color: var(--muted); }
+.card .actions > .button { margin: 0; }
+/* Delete asks twice without a script: the summary opens the real button. */
+details.confirm { display: inline-flex; gap: 0.5rem; align-items: center; }
+details.confirm > summary { list-style: none; }
+details.confirm > summary::-webkit-details-marker { display: none; }
+details.confirm[open] { flex-wrap: wrap; }
+details.confirm form.inline { margin: 0; }

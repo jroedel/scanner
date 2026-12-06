@@ -277,6 +277,20 @@ func TestTheGates(t *testing.T) {
 		{"opening a scan from another website", req{method: "POST", path: "/scans/x/open", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
 		{"showing a scan from another website", req{method: "POST", path: "/scans/x/show", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
 		{"opening a scan without the session", req{method: "POST", path: "/scans/x/open", site: "same-origin", origin: "http://" + host, form: f.token()}, http.StatusUnauthorized},
+		{"profiles with the session", req{method: "GET", path: "/profiles", session: true}, http.StatusOK},
+		{"profiles without it", req{method: "GET", path: "/profiles"}, http.StatusUnauthorized},
+		{"profiles, rebound name", req{method: "GET", path: "/profiles", host: "evil.example:7470", session: true}, http.StatusMisdirectedRequest},
+		{"a profile's form", req{method: "GET", path: "/profiles/document", session: true}, http.StatusOK},
+		{"a profile that isn't there", req{method: "GET", path: "/profiles/nowhere", session: true}, http.StatusNotFound},
+		{"saving a profile from another website", req{method: "POST", path: "/profiles/document", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"saving a profile without the form token", req{method: "POST", path: "/profiles/document", session: true, site: "same-origin", origin: "http://" + host, form: url.Values{}}, http.StatusForbidden},
+		{"saving a profile without the session", req{method: "POST", path: "/profiles/document", site: "same-origin", origin: "http://" + host, form: f.token()}, http.StatusUnauthorized},
+		{"copying a profile from another website", req{method: "POST", path: "/profiles/document/copy", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"deleting a profile from another website", req{method: "POST", path: "/profiles/x/delete", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"hiding a profile from another website", req{method: "POST", path: "/profiles/image/hide", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"moving a profile from another website", req{method: "POST", path: "/profiles/image/up", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"resetting a profile from another website", req{method: "POST", path: "/profiles/image/reset", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"deleting a profile that isn't there", req{method: "POST", path: "/profiles/nowhere/delete", session: true, site: "same-origin", origin: "http://" + host, form: f.token()}, http.StatusNotFound},
 		{"removing a scanner that isn't there", req{method: "POST", path: "/scanners/nowhere/remove", session: true, site: "same-origin", origin: "http://" + host, form: f.token()}, http.StatusNotFound},
 	}
 
@@ -792,5 +806,84 @@ func TestCancelFromTheScanPage(t *testing.T) {
 
 	if len(srv.Cancelled()) != 1 {
 		t.Error("the job was not cancelled on the scanner")
+	}
+}
+
+// The Profiles page changes the Scan page's buttons: a profile saved, a new
+// one from a copy, hidden, moved, deleted, and Document reset.
+func TestProfilesChangeTheScanPage(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+	addFake(t, f)
+
+	list := f.get(t, "/profiles")
+	for _, want := range []string{"Document", "Image", "Both sides of every sheet in the feeder, in grey, at 300 dpi.", "Reset to defaults", "Default"} {
+		if !strings.Contains(list, want) {
+			t.Errorf("the Profiles page lacks %q", want)
+		}
+	}
+
+	// Refused: the form again, as typed, with the field marked.
+	w := f.post(t, "/profiles/document", url.Values{"name": {"Image"}, "source": {"feeder"}, "color": {"grey"}, "resolution": {"300"}})
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "Another profile is called Image.") || !strings.Contains(w.Body.String(), `aria-invalid="true" autofocus`) {
+		t.Fatalf("a taken name: %d\n%s", w.Code, w.Body)
+	}
+
+	w = f.post(t, "/profiles/document", url.Values{"name": {"Letters"}, "source": {"feeder"}, "color": {"black-and-white"}, "resolution": {"200"}, "folder": {"/srv/letters"}})
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("saving: %d\n%s", w.Code, w.Body)
+	}
+
+	home := f.get(t, "/")
+	if !strings.Contains(home, "Letters") || !strings.Contains(home, "Every sheet in the feeder, in black and white, at 200 dpi.") || !strings.Contains(home, "into /srv/letters.") {
+		t.Fatal("the Scan page doesn't show the profile as saved")
+	}
+
+	// New from this: a copy, opened to be changed.
+	w = f.post(t, "/profiles/image/copy", url.Values{})
+	loc := w.Header().Get("Location")
+	if w.Code != http.StatusSeeOther || !strings.HasPrefix(loc, "/profiles/") || !strings.HasSuffix(loc, "?saved=copied") {
+		t.Fatalf("copying: %d %s", w.Code, loc)
+	}
+
+	copied := strings.TrimSuffix(strings.TrimPrefix(loc, "/profiles/"), "?saved=copied")
+	if page := f.get(t, loc); !strings.Contains(page, `value="Copy of Image"`) || !strings.Contains(page, "This is a new profile") {
+		t.Fatalf("the copy's form:\n%s", page)
+	}
+
+	// Hide Image; move the copy to the top, where it is the default.
+	f.post(t, "/profiles/image/hide", url.Values{})
+	f.post(t, "/profiles/"+copied+"/up", url.Values{})
+	f.post(t, "/profiles/"+copied+"/up", url.Values{})
+
+	home = f.get(t, "/")
+	if strings.Contains(home, `name="profile" value="image"`) {
+		t.Error("a hidden profile is still a button")
+	}
+
+	if i, j := strings.Index(home, "Copy of Image"), strings.Index(home, "Letters"); i < 0 || j < 0 || i > j {
+		t.Error("the copy moved up isn't the first button")
+	}
+
+	// Image can't be deleted; the copy can.
+	if w := f.post(t, "/profiles/image/delete", url.Values{}); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "can&#39;t be deleted") {
+		t.Errorf("deleting Image: %d", w.Code)
+	}
+
+	if w := f.post(t, "/profiles/"+copied+"/delete", url.Values{}); w.Code != http.StatusSeeOther {
+		t.Errorf("deleting the copy: %d", w.Code)
+	}
+
+	// Reset: Document as it came.
+	f.post(t, "/profiles/document/reset", url.Values{})
+
+	if home = f.get(t, "/"); !strings.Contains(home, "Both sides of every sheet in the feeder, in grey, at 300 dpi.") || strings.Contains(home, "Copy of Image") {
+		t.Error("after Reset and Delete, the Scan page isn't as it should be")
+	}
+
+	cfg, _ := os.ReadFile(f.config)
+	if !strings.Contains(string(cfg), "[[profile]]") || !strings.Contains(string(cfg), "[[scanner]]") {
+		t.Errorf("the config file:\n%s", cfg)
 	}
 }
