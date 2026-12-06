@@ -1,0 +1,557 @@
+package scanbus_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jroedel/scanner/business/domain/scan/scanbus"
+	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
+	"github.com/jroedel/scanner/foundation/escl"
+	"github.com/jroedel/scanner/foundation/escl/escltest"
+)
+
+// Every test scans from escltest, the fake scanner on loopback, and never
+// from a real one (CLAUDE.md, section 6).
+
+// at is the minute every test scans in, so that file names are known.
+var at = time.Date(2026, 12, 5, 14, 32, 0, 0, time.Local)
+
+// scanners is the added scanners: one, "Office", the fake.
+type scanners struct {
+	list    []scannerbus.Scanner
+	located *scannerbus.Scanner // where Locate finds it; nil, nowhere
+}
+
+func (f *scanners) Scanners() ([]scannerbus.Scanner, error) { return f.list, nil }
+
+func (f *scanners) Scanner(id string) (scannerbus.Scanner, error) {
+	if i := slices.IndexFunc(f.list, func(s scannerbus.Scanner) bool { return s.ID == id }); i >= 0 {
+		return f.list[i], nil
+	}
+
+	return scannerbus.Scanner{}, scannerbus.ErrNotFound
+}
+
+func (f *scanners) Locate(_ context.Context, id string) (scannerbus.Scanner, error) {
+	if f.located == nil {
+		return scannerbus.Scanner{}, scannerbus.ErrNotFound
+	}
+
+	return *f.located, nil
+}
+
+func office(url string) scannerbus.Scanner {
+	return scannerbus.Scanner{ID: "office", Name: "Office", UUID: escltest.UUID, URL: url, Default: true}
+}
+
+// gated holds each page until the test lets it through, so that a test can
+// act while a scan is running.
+type gated struct {
+	scanbus.ESCL
+	gate chan struct{}
+}
+
+func (g gated) NextPage(ctx context.Context, j escl.Job, w io.Writer) (string, error) {
+	select {
+	case <-g.gate:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+
+	return g.ESCL.NextPage(ctx, j, w)
+}
+
+// refusing answers "busy" to the first refusals jobs, as a scanner asleep
+// does until asking has woken it.
+type refusing struct {
+	scanbus.ESCL
+	refusals atomic.Int32
+	tries    atomic.Int32
+}
+
+func (r *refusing) Start(ctx context.Context, s escl.Scanner, set escl.Settings) (escl.Job, error) {
+	if r.tries.Add(1) <= r.refusals.Load() {
+		return escl.Job{}, escl.Busy{URL: s.URL}
+	}
+
+	return r.ESCL.Start(ctx, s, set)
+}
+
+type harness struct {
+	fake   *escltest.Server
+	bus    *scanbus.Business
+	folder string
+	held   *atomic.Int32
+	list   *scanners
+}
+
+// setup is a scanbus on the fake scanner; wrap, when given, stands between
+// them.
+func setup(t *testing.T, wrap func(scanbus.ESCL) scanbus.ESCL) harness {
+	t.Helper()
+
+	fake := escltest.New()
+	t.Cleanup(fake.Close)
+
+	var e scanbus.ESCL = &escl.Client{Wait: time.Millisecond}
+	if wrap != nil {
+		e = wrap(e)
+	}
+
+	h := harness{fake: fake, folder: t.TempDir(), held: new(atomic.Int32)}
+	h.list = &scanners{list: []scannerbus.Scanner{office(fake.URL)}}
+
+	h.bus = scanbus.New(scanbus.Config{
+		Scanners: h.list,
+		ESCL:     e,
+		Folder:   h.folder,
+		Hold: func() func() {
+			h.held.Add(1)
+
+			var once sync.Once
+			return func() { once.Do(func() { h.held.Add(-1) }) }
+		},
+		Now:  func() time.Time { return at },
+		Wake: time.Millisecond,
+	})
+
+	return h
+}
+
+// wait is the scan once it is over and everything it held is let go.
+func (h harness) wait(t *testing.T, id string) scanbus.Scan {
+	t.Helper()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s, err := h.bus.Scan(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if s.State != scanbus.Scanning && !h.bus.Busy() && h.held.Load() == 0 {
+			return s
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("the scan is still %s with %d pages", s.State, s.Pages)
+		}
+
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// files is every name in the folder, temporary ones included.
+func (h harness) files(t *testing.T) []string {
+	t.Helper()
+
+	entries, err := os.ReadDir(h.folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+
+	return names
+}
+
+func bases(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		out = append(out, filepath.Base(p))
+	}
+
+	return out
+}
+
+func invalid(t *testing.T, err error, want string) {
+	t.Helper()
+
+	inv, ok := errors.AsType[scanbus.Invalid](err)
+	if !ok {
+		t.Fatalf("got %v, want a sentence containing %q", err, want)
+	}
+
+	if !strings.Contains(inv.Sentence, want) {
+		t.Fatalf("got %q, want it to contain %q", inv.Sentence, want)
+	}
+}
+
+func TestImageScansOnePageFromTheGlass(t *testing.T) {
+	h := setup(t, nil)
+
+	started, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if started.State != scanbus.Scanning || started.Scanner != "Office" || started.Preset != "Image" {
+		t.Fatalf("started: %+v", started)
+	}
+
+	s := h.wait(t, started.ID)
+	if s.State != scanbus.Done || s.Pages != 1 || s.Problem != "" {
+		t.Fatalf("over: %+v", s)
+	}
+
+	// The fake's glass offers 100, 200, 300 and 1200 dpi: 300 is the
+	// nearest to Image's 600, and the scan says so.
+	if want := []string{"Scanned at 300 dpi: this scanner offers no 600."}; !slices.Equal(s.Notes, want) {
+		t.Fatalf("notes %q, want %q", s.Notes, want)
+	}
+
+	if got, want := bases(s.Files), []string{"2026-12-05 14.32 Image.jpg"}; !slices.Equal(got, want) {
+		t.Fatalf("files %q, want %q", got, want)
+	}
+
+	if got := h.files(t); len(got) != 1 {
+		t.Fatalf("the folder holds %q: a temporary file was left", got)
+	}
+
+	set := h.fake.Settings()[0]
+	for _, want := range []string{"<pwg:InputSource>Platen</pwg:InputSource>", "<scan:ColorMode>RGB24</scan:ColorMode>",
+		"<scan:XResolution>300</scan:XResolution>", "<scan:Intent>Photo</scan:Intent>"} {
+		if !strings.Contains(set, want) {
+			t.Errorf("the job's settings lack %s:\n%s", want, set)
+		}
+	}
+}
+
+func TestDocumentScansBothSidesOfEverySheetInOrder(t *testing.T) {
+	h := setup(t, nil)
+	h.fake.LoadFeeder(2)
+
+	started, err := h.bus.Start(t.Context(), "office", scanbus.Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := h.wait(t, started.ID)
+	if s.State != scanbus.Done || s.Pages != 4 {
+		t.Fatalf("over: %+v", s)
+	}
+
+	want := []string{
+		"2026-12-05 14.32 Document-1.jpg", "2026-12-05 14.32 Document-2.jpg",
+		"2026-12-05 14.32 Document-3.jpg", "2026-12-05 14.32 Document-4.jpg",
+	}
+	if got := bases(s.Files); !slices.Equal(got, want) {
+		t.Fatalf("files %q, want %q", got, want)
+	}
+
+	// The fake's pages are a shade darker each, so files in the wrong order
+	// would not be four different pages in a row.
+	var seen []string
+	for _, f := range s.Files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if slices.Contains(seen, string(b)) {
+			t.Fatalf("%s is the same page as one before it", filepath.Base(f))
+		}
+
+		seen = append(seen, string(b))
+	}
+
+	set := h.fake.Settings()[0]
+	for _, want := range []string{"<pwg:InputSource>Feeder</pwg:InputSource>", "<scan:Duplex>true</scan:Duplex>",
+		"<scan:ColorMode>Grayscale8</scan:ColorMode>", "<scan:XResolution>300</scan:XResolution>"} {
+		if !strings.Contains(set, want) {
+			t.Errorf("the job's settings lack %s:\n%s", want, set)
+		}
+	}
+}
+
+func TestAOneSidedFeederScansTheFrontsAndSaysSo(t *testing.T) {
+	h := setup(t, nil)
+	h.fake.SimplexOnly()
+	h.fake.LoadFeeder(2)
+
+	started, err := h.bus.Start(t.Context(), "", scanbus.Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := h.wait(t, started.ID)
+	if s.State != scanbus.Done || len(s.Files) != 2 {
+		t.Fatalf("over: %+v", s)
+	}
+
+	if len(s.Notes) != 1 || !strings.Contains(s.Notes[0], "one side only") {
+		t.Fatalf("notes %q", s.Notes)
+	}
+}
+
+func TestAnEmptyFeederIsSaidBeforeAnyJob(t *testing.T) {
+	h := setup(t, nil)
+	h.fake.LoadFeeder(0)
+
+	_, err := h.bus.Start(t.Context(), "", scanbus.Document)
+	invalid(t, err, "The feeder is empty. Put the pages in Office's feeder, then press Document again.")
+
+	if slices.Contains(h.fake.Requests(), "POST /eSCL/ScanJobs") {
+		t.Fatal("a job was sent to a scanner with nothing in its feeder")
+	}
+
+	if h.bus.Busy() || h.held.Load() != 0 {
+		t.Fatal("a refused scan still holds the scanner or the program")
+	}
+
+	if len(h.bus.Recent()) != 0 {
+		t.Fatal("a refused scan is listed as a scan")
+	}
+}
+
+func TestAScannerAsleepIsAskedAgainUntilItWakes(t *testing.T) {
+	var r *refusing
+	h := setup(t, func(e scanbus.ESCL) scanbus.ESCL { r = &refusing{ESCL: e}; return r })
+
+	r.refusals.Store(2)
+
+	started, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if s := h.wait(t, started.ID); s.State != scanbus.Done {
+		t.Fatalf("over: %+v", s)
+	}
+
+	if got := r.tries.Load(); got != 3 {
+		t.Fatalf("asked %d times, want 3", got)
+	}
+}
+
+func TestAScannerThatStaysBusyIsSaidToBe(t *testing.T) {
+	var r *refusing
+	h := setup(t, func(e scanbus.ESCL) scanbus.ESCL { r = &refusing{ESCL: e}; return r })
+
+	r.refusals.Store(100)
+
+	_, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	invalid(t, err, "Office is busy: someone may be using it at its panel. Press Image again when it's free.")
+
+	if got := r.tries.Load(); got != 3 {
+		t.Fatalf("asked %d times, want 3", got)
+	}
+
+	if h.bus.Busy() || h.held.Load() != 0 {
+		t.Fatal("a refused scan still holds the scanner or the program")
+	}
+}
+
+func TestAJamKeepsThePagesThatCameAndSaysWhere(t *testing.T) {
+	h := setup(t, nil)
+	h.fake.SimplexOnly()
+	h.fake.LoadFeeder(5)
+	h.fake.JamAfter(2)
+
+	started, err := h.bus.Start(t.Context(), "", scanbus.Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := h.wait(t, started.ID)
+	if s.State != scanbus.Failed || s.Pages != 2 {
+		t.Fatalf("over: %+v", s)
+	}
+
+	want := "Paper jammed in the feeder after page 2. Clear it, put the rest of the pages in, and press Document again. The 2 pages that came before it are saved."
+	if s.Problem != want {
+		t.Fatalf("problem %q, want %q", s.Problem, want)
+	}
+
+	if got := bases(s.Files); !slices.Equal(got, []string{"2026-12-05 14.32 Document-1.jpg", "2026-12-05 14.32 Document-2.jpg"}) {
+		t.Fatalf("files %q", got)
+	}
+
+	if got := h.files(t); len(got) != 2 {
+		t.Fatalf("the folder holds %q", got)
+	}
+
+	if len(h.fake.Cancelled()) != 1 {
+		t.Fatal("the stopped job was not cancelled on the scanner")
+	}
+}
+
+func TestCancelKeepsNothingAndStopsTheScanner(t *testing.T) {
+	var g gated
+	h := setup(t, func(e scanbus.ESCL) scanbus.ESCL { g = gated{ESCL: e, gate: make(chan struct{})}; return g })
+	h.fake.LoadFeeder(3)
+
+	started, err := h.bus.Start(t.Context(), "", scanbus.Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	g.gate <- struct{}{} // one page comes
+
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if s, _ := h.bus.Scan(started.ID); s.Pages == 1 {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatal("the first page never came")
+		}
+	}
+
+	if !h.bus.Busy() || h.held.Load() != 1 {
+		t.Fatal("a running scan doesn't hold the scanner and the program")
+	}
+
+	if err := h.bus.Cancel(started.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	s := h.wait(t, started.ID)
+	if s.State != scanbus.Cancelled || len(s.Files) != 0 || s.Problem != "" {
+		t.Fatalf("over: %+v", s)
+	}
+
+	if got := h.files(t); len(got) != 0 {
+		t.Fatalf("a cancelled scan left %q", got)
+	}
+
+	if got := h.fake.Cancelled(); len(got) != 1 {
+		t.Fatalf("cancelled on the scanner: %q", got)
+	}
+}
+
+func TestOneScanAtATimeOnAScanner(t *testing.T) {
+	var g gated
+	h := setup(t, func(e scanbus.ESCL) scanbus.ESCL { g = gated{ESCL: e, gate: make(chan struct{})}; return g })
+	h.fake.LoadFeeder(1)
+
+	first, err := h.bus.Start(t.Context(), "", scanbus.Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = h.bus.Start(t.Context(), "", scanbus.Image)
+	invalid(t, err, "Office is already scanning (Document). Wait for it to finish, or cancel it.")
+
+	h.bus.Cancel(first.ID)
+	h.wait(t, first.ID)
+
+	// Over, the scanner is free again.
+	second, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	close(g.gate) // the page, and the asking after it that finds no more
+	if s := h.wait(t, second.ID); s.State != scanbus.Done {
+		t.Fatalf("over: %+v", s)
+	}
+}
+
+func TestASecondScanInTheSameMinuteDoesNotReplaceTheFirst(t *testing.T) {
+	h := setup(t, nil)
+
+	var got []string
+	for range 3 {
+		started, err := h.bus.Start(t.Context(), "", scanbus.Image)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got = append(got, bases(h.wait(t, started.ID).Files)...)
+	}
+
+	want := []string{"2026-12-05 14.32 Image.jpg", "2026-12-05 14.32 Image (2).jpg", "2026-12-05 14.32 Image (3).jpg"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("files %q, want %q", got, want)
+	}
+
+	// Newest first.
+	recent := h.bus.Recent()
+	if len(recent) != 3 || bases(recent[0].Files)[0] != want[2] {
+		t.Fatalf("recent: %+v", recent)
+	}
+}
+
+func TestAFileAlreadyThereIsNotWrittenOver(t *testing.T) {
+	h := setup(t, nil)
+
+	// Someone's own file, with the name the scan would take.
+	mine := filepath.Join(h.folder, "2026-12-05 14.32 Image.jpg")
+	if err := os.WriteFile(mine, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	started, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := bases(h.wait(t, started.ID).Files); !slices.Equal(got, []string{"2026-12-05 14.32 Image (2).jpg"}) {
+		t.Fatalf("files %q", got)
+	}
+
+	if b, _ := os.ReadFile(mine); string(b) != "mine" {
+		t.Fatal("the file already there was changed")
+	}
+}
+
+func TestAScannerThatMovedIsLookedForByItsUUID(t *testing.T) {
+	h := setup(t, nil)
+
+	moved := office(h.fake.URL)
+	h.list.list[0].URL = "http://127.0.0.1:1/eSCL" // where it was: nothing answers
+	h.list.located = &moved
+
+	started, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if s := h.wait(t, started.ID); s.State != scanbus.Done {
+		t.Fatalf("over: %+v", s)
+	}
+}
+
+func TestAScannerNowhereIsSaidToBeUnreachable(t *testing.T) {
+	h := setup(t, nil)
+	h.list.list[0].URL = "http://127.0.0.1:1/eSCL"
+
+	_, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	invalid(t, err, "Office can't be reached. Check that it is on and on the network, then press Image again.")
+}
+
+func TestNoScannerAddedSaysWhereToAddOne(t *testing.T) {
+	h := setup(t, nil)
+	h.list.list = nil
+
+	_, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	invalid(t, err, "No scanner is added yet. Add one in Scanners")
+
+	_, err = h.bus.Start(t.Context(), "office", scanbus.Image)
+	invalid(t, err, "That scanner isn't added any more.")
+}
+
+func TestAnUnknownScanIsNotFound(t *testing.T) {
+	h := setup(t, nil)
+
+	if _, err := h.bus.Scan("nope"); !errors.Is(err, scanbus.ErrNotFound) {
+		t.Fatalf("Scan: %v", err)
+	}
+
+	if err := h.bus.Cancel("nope"); !errors.Is(err, scanbus.ErrNotFound) {
+		t.Fatalf("Cancel: %v", err)
+	}
+}

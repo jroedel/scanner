@@ -42,3 +42,9 @@ pages, never a real scanner (`CLAUDE.md`, section 6).
 1. Feeder watch in the first version (doc 01)?
 2. How often to poll the feeder, and only during working hours?
 3. Ask the scanner for PDF or JPEG pages and build the PDF ourselves?
+   Read for now (`scanbus`, milestone 3): JPEG pages, kept as they come,
+   until doc 07's PDFs arrive; PNG when a scanner offers no JPEG.
+4. A scan that stops half way (a jam after page 3): keep the pages that came,
+   or keep nothing, as Cancel does? Read for now: keep them and say so ("The
+   3 pages that came before it are saved"), since a person can put the rest
+   in and scan again, but would have to re-feed everything otherwise.
