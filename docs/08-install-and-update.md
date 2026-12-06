@@ -11,7 +11,8 @@ to `~/.local/bin/scanner`, writes `~/.local/share/applications/scanner.desktop`
 and the icon in `~/.local/share/icons/hicolor/…/apps/`, starts the installed
 copy, and opens the browser at the Scan page. No `sudo`, no package.
 `scanner uninstall` removes the program, the desktop entry and the icon, and
-leaves settings and scans, saying where they are.
+the login entry if Scanner was kept open (doc 03), and leaves settings and
+scans, saying where they are.
 
 Only a release (a strict `vX.Y.Z`) installs itself; a development build, or
 one run with `--config`, never does.

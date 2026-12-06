@@ -73,3 +73,48 @@ func TestNoCategoryIsUtility(t *testing.T) {
 		t.Errorf("the entry:\n%s", b)
 	}
 }
+
+// The login entry starts the program with its flags, after a pause for the
+// network, and goes when asked; a flag that would need quoting is refused.
+func TestTheLoginEntry(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+
+	s := shortcut.Shortcut{ID: "app", Name: "The App", Target: "/home/a person/.local/bin/app"}
+
+	if err := shortcut.Autostart(s, "--no-browser"); err != nil {
+		t.Fatal(err)
+	}
+
+	path, _ := shortcut.AutostartPath(s)
+	if path != filepath.Join(cfg, "autostart", "app.desktop") {
+		t.Fatalf("path %s", path)
+	}
+
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{`Exec="/home/a person/.local/bin/app" --no-browser` + "\n", "X-GNOME-Autostart-Delay=10", "Type=Application"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("the entry lacks %q:\n%s", want, b)
+		}
+	}
+
+	if err := shortcut.Autostart(s, "--config", "/a path"); err == nil {
+		t.Error("a flag needing quotes was written")
+	}
+
+	if err := shortcut.RemoveAutostart(s); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("the entry is still there")
+	}
+
+	if err := shortcut.RemoveAutostart(s); err != nil {
+		t.Fatalf("removing it twice: %v", err)
+	}
+}

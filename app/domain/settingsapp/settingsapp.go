@@ -50,6 +50,10 @@ type Config struct {
 	// 0 is "keep it open" (docs/03, "When it closes").
 	CloseAfter time.Duration
 
+	// AtLogin is whether Scanner starts at login, which it does when kept
+	// open (cmd/scanner, loginEntry).
+	AtLogin bool
+
 	// Updates is updating itself; nil hides the section (tests). Context is
 	// the program's own: a check started from the page outlives the request.
 	Updates *updatebus.Business
@@ -109,7 +113,7 @@ func (a *App) render(w http.ResponseWriter, r *http.Request, status int, problem
 		Config:  a.cfg.ConfigFile,
 		Data:    a.cfg.DataDir,
 		Scans:   a.cfg.ScansDir,
-		Closing: closing(a.cfg.CloseAfter),
+		Closing: closing(a.cfg.CloseAfter, a.cfg.AtLogin),
 		Saved:   r.URL.Query().Get("saved"),
 		Updates: a.updates(),
 		OCR:     a.ocr(r.Context()),
@@ -183,7 +187,11 @@ func sentenceList(names []string) string {
 }
 
 // closing is when the program closes, as Settings says it.
-func closing(after time.Duration) string {
+func closing(after time.Duration, atLogin bool) string {
+	if after == 0 && atLogin {
+		return "Scanner stays open until you choose Quit, or log out, and starts by itself when you log in, without opening a page."
+	}
+
 	if after == 0 {
 		return "Scanner stays open until you choose Quit, or log out."
 	}

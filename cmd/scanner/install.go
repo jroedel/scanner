@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,6 +122,50 @@ func firstRun(opt options, stdout, stderr io.Writer) (bool, error) {
 	return true, nil
 }
 
+// keepsLoginEntry reports whether this copy looks after the entry that
+// starts Scanner at login: the installed release, run as the person runs
+// it. A development run (--config, a development build, a copy run from
+// elsewhere) never touches it, so that trying a change never makes the
+// computer start that change at the next login (CLAUDE.md, section 6).
+func keepsLoginEntry(v string, opt options, self, target string) bool {
+	return selfupdate.Newer("v0.0.0", v) && opt.config == "" && !opt.noInstall && sameFile(self, target)
+}
+
+// loginEntry starts Scanner at login when it is kept open, and stops doing
+// so when it isn't (docs/03 Open questions 1; Jeff, 5 Dec 2026): the feeder
+// watch works only while Scanner runs, and a computer restarted overnight
+// should be watching again by morning. Started at login it opens no page
+// (--no-browser); its icon opens one, through the copy already running.
+// It reports whether Scanner now starts at login.
+func loginEntry(opt options, keepOpen bool, log *slog.Logger) bool {
+	self, err := selfupdate.Self()
+	if err != nil {
+		return false
+	}
+
+	target, _, err := installedAt()
+	if err != nil || !keepsLoginEntry(version, opt, self, target) {
+		return false
+	}
+
+	entry := menuEntry(target)
+
+	if !keepOpen {
+		if err := shortcut.RemoveAutostart(entry); err != nil {
+			log.Warn("couldn't remove the entry that starts Scanner at login", "err", err)
+		}
+
+		return false
+	}
+
+	if err := shortcut.Autostart(entry, "--no-browser"); err != nil {
+		log.Warn("couldn't add the entry that starts Scanner at login", "err", err)
+		return false
+	}
+
+	return true
+}
+
 // installCommand is `scanner install`: copy and icon, without starting
 // anything. For support, and the install check in CI.
 func installCommand(stdout, stderr io.Writer) int {
@@ -170,6 +215,11 @@ func uninstallCommand(stdout, stderr io.Writer) int {
 
 	if err := shortcut.Remove(menuEntry(target)); err != nil {
 		fmt.Fprintln(stderr, "scanner: couldn't remove the icon from the list of applications:", err)
+		return 1
+	}
+
+	if err := shortcut.RemoveAutostart(menuEntry(target)); err != nil {
+		fmt.Fprintln(stderr, "scanner: couldn't remove the entry that starts Scanner at login:", err)
 		return 1
 	}
 

@@ -124,3 +124,37 @@ func TestWhatInstallsItself(t *testing.T) {
 		}
 	}
 }
+
+// Only the installed release, run as a person runs it, looks after the
+// entry that starts Scanner at login: never a development run.
+func TestWhoLooksAfterTheLoginEntry(t *testing.T) {
+	dir := t.TempDir()
+	download := filepath.Join(dir, "download")
+	installed := filepath.Join(dir, "installed")
+
+	for _, f := range []string{download, installed} {
+		if err := os.WriteFile(f, []byte(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cases := []struct {
+		name    string
+		version string
+		opt     options
+		self    string
+		want    bool
+	}{
+		{"the installed release", "v1.2.3", options{}, installed, true},
+		{"a release run from where it was downloaded", "v1.2.3", options{}, download, false},
+		{"a development build", "dev", options{}, installed, false},
+		{"a test config", "v1.2.3", options{config: "/tmp/x/config.toml"}, installed, false},
+		{"told not to install", "v1.2.3", options{noInstall: true}, installed, false},
+	}
+
+	for _, c := range cases {
+		if got := keepsLoginEntry(c.version, c.opt, c.self, installed); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}

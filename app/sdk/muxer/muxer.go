@@ -90,6 +90,10 @@ type Config struct {
 	// 0 for never: shown in Settings.
 	CloseAfter time.Duration
 
+	// AtLogin is whether Scanner starts at login (kept open, the installed
+	// copy): said in Settings.
+	AtLogin bool
+
 	// Updates is updating itself, for Settings: nil in tests that don't
 	// need it. Context is the program's own, which a check for an update
 	// started from a page outlives the page with.
@@ -152,6 +156,7 @@ func New(cfg Config) (http.Handler, error) {
 		ScansDir:   cfg.ScansDir,
 		FindOCR:    cfg.FindOCR,
 		CloseAfter: cfg.CloseAfter,
+		AtLogin:    cfg.AtLogin,
 		Updates:    cfg.Updates,
 		Context:    cfg.Context,
 	})
