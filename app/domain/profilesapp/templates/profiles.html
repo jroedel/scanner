@@ -14,7 +14,7 @@
 <section class="card" id="profile-{{.ID}}">
 <h3>{{.Name}}{{if .First}} <span class="tag">Default</span>{{end}}{{if .Hidden}} <span class="tag quiet-tag">Hidden</span>{{end}}</h3>
 <p>{{.Words}}</p>
-<p class="hint">On {{.Scanner}}, into {{.Folder}}.</p>
+<p class="hint">On {{.Scanner}}, into {{.Folder}}.{{if .StartWhenLoaded}} Starts by itself when paper is put in the feeder{{if .Hidden}}, once shown on the Scan page{{end}}.{{end}}</p>
 <div class="actions">
 <a class="button" href="/profiles/{{.ID}}">Edit</a>
 {{if not .Top}}<form method="post" action="/profiles/{{.ID}}/up" class="inline">

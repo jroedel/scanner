@@ -54,7 +54,8 @@ See doc 11.
 3. A scan to an image (doc 05), against the fake eSCL server.
 4. Profiles (doc 06).
 5. PDF and OCR (doc 07).
-6. Starting when paper is loaded (doc 05), if agreed.
+6. Starting when paper is loaded (doc 05): agreed, opt-in per profile
+   (Jeff, 5 Dec 2026).
 
 ## Open questions
 

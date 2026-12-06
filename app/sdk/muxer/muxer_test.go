@@ -945,3 +945,44 @@ func TestAProfileSavesWhatItMakes(t *testing.T) {
 		t.Errorf("no language: %d", w.Code)
 	}
 }
+
+// A profile set to start when paper is put in says so on the Scan page,
+// with when Scanner would close and stop watching; the status report names
+// the newest scan, for the page to show one the watch started.
+func TestAProfileThatStartsByItselfSaysSo(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+	addFake(t, f)
+
+	w := f.post(t, "/profiles/document", url.Values{"name": {"Document"}, "source": {"feeder-both-sides"}, "color": {"grey"}, "resolution": {"300"},
+		"makes": {"pictures"}, "start_when_loaded": {"on"}})
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("saving: %d\n%s", w.Code, w.Body)
+	}
+
+	w = f.post(t, "/profiles/image", url.Values{"name": {"Image"}, "source": {"glass"}, "color": {"colour"}, "resolution": {"600"},
+		"makes": {"pictures"}, "start_when_loaded": {"on"}})
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "Only a profile that scans from the feeder") {
+		t.Fatalf("a glass profile watching: %d", w.Code)
+	}
+
+	home := f.get(t, "/")
+	for _, want := range []string{"Starts by itself when paper is put in the feeder.", "Scanner closes after 2 hours with nothing done", `data-latest=""`} {
+		if !strings.Contains(home, want) {
+			t.Errorf("the Scan page lacks %q", want)
+		}
+	}
+
+	if status := f.get(t, "/scan/status"); !strings.Contains(status, `"latest":""`) {
+		t.Errorf("status: %s", status)
+	}
+
+	w = f.post(t, "/scans", url.Values{"profile": {"image"}})
+	id := strings.TrimPrefix(w.Header().Get("Location"), "/scans/")
+	waitScan(t, f, id)
+
+	if status := f.get(t, "/scan/status"); !strings.Contains(status, `"latest":"`+id+`"`) {
+		t.Errorf("status after a scan: %s", status)
+	}
+}

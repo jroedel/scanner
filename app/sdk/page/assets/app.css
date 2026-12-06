@@ -371,7 +371,7 @@ a[aria-current="page"] { font-weight: 700; color: var(--ink); text-decoration: n
    screens"). Each says what it scans under its name, so nobody has to
    remember which is which. */
 .presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--gap); margin: 0 0 0.5rem; }
-.presets form { display: flex; margin: 0; }
+.presets form { display: flex; margin: 0; min-width: 0; }
 button.preset {
 	display: flex;
 	flex-direction: column;
@@ -383,7 +383,9 @@ button.preset {
 	text-align: left;
 }
 .preset-name { font-size: 1.4rem; }
-.preset-words { font-weight: 400; font-size: 0.9rem; opacity: 0.9; }
+/* A folder's path is one long word: it wraps, or the button would grow
+   past its column and over the next one. */
+.preset-words { font-weight: 400; font-size: 0.9rem; opacity: 0.9; overflow-wrap: anywhere; }
 
 /* The last scans, and a scan's files: a line each, its buttons after it. */
 .scans, .files { list-style: none; margin: 0 0 var(--gap); padding: 0; }
@@ -405,3 +407,4 @@ details.confirm > summary { list-style: none; }
 details.confirm > summary::-webkit-details-marker { display: none; }
 details.confirm[open] { flex-wrap: wrap; }
 details.confirm form.inline { margin: 0; }
+.preset-watch { font-style: italic; }

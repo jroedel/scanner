@@ -66,6 +66,7 @@
 # languages  = ["eng", "spa", "deu"] # Tesseract's codes, the most likely first
 # folder     = ""                   # where its scans go, a whole path; empty: the scans folder above
 # hidden     = false                # true: not on the Scan page
+# start_when_loaded = false         # true: starts by itself when paper is put in the feeder (docs/05); one per scanner
 
 # [[profile]]
 # id         = "image"

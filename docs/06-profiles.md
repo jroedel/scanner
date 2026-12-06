@@ -46,7 +46,8 @@ choosing it. A preloaded profile missing from the file is there with its
 default values. Each holds its name, its scanner (or the default), source,
 colour, resolution, its folder (or the scans folder), and whether it is
 hidden; and what it makes (a searchable PDF, a PDF, or a picture a page)
-and the languages a searchable PDF is read in. A profile written before
+and the languages a searchable PDF is read in; and whether it starts by
+itself when paper is put in the feeder (doc 05), one per scanner. A profile written before
 outputs existed keeps making pictures, except Document, which becomes the
 searchable PDF it was meant to be. A file name pattern and "start when paper is loaded" wait for
 those to be decided (doc 07, doc 05).

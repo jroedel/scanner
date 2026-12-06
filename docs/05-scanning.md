@@ -33,12 +33,22 @@ closes for being idle nor restarts into an update.
 Feeder empty; paper jam; scanner busy (someone at its panel); asleep (woken
 by asking again); unreachable (network). Each says what to do.
 
-## Start when paper is loaded (to decide)
+## Start when paper is loaded (Jeff, 5 Dec 2026)
 
 A profile can be set to start by itself when paper goes into the feeder:
-Scanner reads the feeder state every few seconds while "keep it open" is on
-(doc 03). Shown clearly on the Scan page ("Waiting for paper in
-OfficeJet…"), so nobody is surprised.
+off unless chosen, for a feeder profile only, one per scanner, and only
+while it is shown on the Scan page. Scanner asks the scanner's status
+**every 10 seconds** while it is open, and only about scanners a profile
+watches. It starts on paper being **put in**, the feeder seen empty and then
+loaded: paper already in the feeder when Scanner starts isn't scanned, nor
+what is left after a jam, nor paper a person pressed a button for. A scanner
+asleep says nothing of its feeder, and what was last seen stands.
+
+Built (milestone 6): the profile's button says "Starts by itself when paper
+is put in the feeder"; a scan the watch starts appears on the Scan page by
+itself, and in the last scans. When Scanner would close after its idle
+time, the Scan page says the watch stops then, and how to keep it open
+(doc 03).
 
 ## Testing
 
@@ -47,14 +57,16 @@ pages, never a real scanner (`CLAUDE.md`, section 6).
 
 ## Open questions
 
-1. Feeder watch in the first version (doc 01)?
-2. How often to poll the feeder, and only during working hours?
+1. ~~Feeder watch in the first version (doc 01)?~~ **Yes, opt-in per
+   profile** (Jeff, 5 Dec 2026).
+2. ~~How often to poll the feeder, and only during working hours?~~ **Every
+   10 seconds, at any hour** (Jeff, 5 Dec 2026).
 3. ~~Ask the scanner for PDF or JPEG pages and build the PDF ourselves?~~
    **JPEG pages, and the PDF built here** (milestone 5): the same pages
    whether or not the PDF is read, one PDF of every page whatever the
    scanner's own PDF does with duplex, and Tesseract reads JPEG. PNG when a
    scanner offers no JPEG.
-4. A scan that stops half way (a jam after page 3): keep the pages that came,
-   or keep nothing, as Cancel does? Read for now: keep them and say so ("The
-   3 pages that came before it are saved"), since a person can put the rest
-   in and scan again, but would have to re-feed everything otherwise.
+4. ~~A scan that stops half way (a jam after page 3): keep the pages that
+   came, or keep nothing, as Cancel does?~~ **Keep them** and say so ("The 3
+   pages that came before it are saved"), as the profile makes them (Jeff, 5
+   Dec 2026): a person can put the rest in and scan again.
