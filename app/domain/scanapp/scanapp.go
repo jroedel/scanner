@@ -419,6 +419,13 @@ func summary(s scanbus.Scan) scanSummary {
 func words(s scanbus.Scan) string {
 	switch s.State {
 	case scanbus.Scanning:
+		switch s.Step {
+		case scanbus.Reading:
+			return pages(s.Pages) + " scanned. Making it searchable…"
+		case scanbus.Assembling:
+			return pages(s.Pages) + " scanned. Making the PDF…"
+		}
+
 		if s.Pages == 0 {
 			return "Scanning on " + s.Scanner + "…"
 		}

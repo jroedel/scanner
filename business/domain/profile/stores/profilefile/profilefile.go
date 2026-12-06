@@ -9,6 +9,9 @@
 //	source     = "feeder-both-sides"   # glass, feeder, feeder-both-sides
 //	color      = "grey"                # colour, grey, black-and-white
 //	resolution = 300
+//	output     = "pdf"                 # pdf, or jpeg: a picture a page
+//	ocr        = true                  # a PDF read so it can be searched
+//	languages  = ["eng", "spa", "deu"] # Tesseract's codes
 //	folder     = ""                    # empty: the scans folder
 //	hidden     = false
 //
@@ -30,14 +33,17 @@ type File struct{ path string }
 func New(path string) *File { return &File{path: path} }
 
 type row struct {
-	ID         string `toml:"id"`
-	Name       string `toml:"name"`
-	Scanner    string `toml:"scanner,omitempty"`
-	Source     string `toml:"source"`
-	Color      string `toml:"color"`
-	Resolution int    `toml:"resolution"`
-	Folder     string `toml:"folder,omitempty"`
-	Hidden     bool   `toml:"hidden,omitempty"`
+	ID         string   `toml:"id"`
+	Name       string   `toml:"name"`
+	Scanner    string   `toml:"scanner,omitempty"`
+	Source     string   `toml:"source"`
+	Color      string   `toml:"color"`
+	Resolution int      `toml:"resolution"`
+	Output     string   `toml:"output,omitempty"`
+	OCR        bool     `toml:"ocr,omitempty"`
+	Languages  []string `toml:"languages,omitempty"`
+	Folder     string   `toml:"folder,omitempty"`
+	Hidden     bool     `toml:"hidden,omitempty"`
 }
 
 // Load reads the profiles; none when the file or the key isn't there.
@@ -59,6 +65,7 @@ func (f *File) Load() ([]profilebus.Profile, error) {
 		out = append(out, profilebus.Profile{
 			ID: r.ID, Name: r.Name, Scanner: r.Scanner,
 			Source: profilebus.Source(r.Source), Color: profilebus.Color(r.Color), Resolution: r.Resolution,
+			Output: profilebus.Output(r.Output), OCR: r.OCR, Languages: r.Languages,
 			Folder: r.Folder, Hidden: r.Hidden,
 		})
 	}
@@ -74,6 +81,7 @@ func (f *File) Save(list []profilebus.Profile) error {
 		rows = append(rows, row{
 			ID: p.ID, Name: p.Name, Scanner: p.Scanner,
 			Source: string(p.Source), Color: string(p.Color), Resolution: p.Resolution,
+			Output: string(p.Output), OCR: p.OCR, Languages: p.Languages,
 			Folder: p.Folder, Hidden: p.Hidden,
 		})
 	}

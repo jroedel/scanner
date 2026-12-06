@@ -127,3 +127,13 @@ func word(t *testing.T, dir, name string) string {
 
 	return path
 }
+
+func TestLanguagesAreNamedAndPackaged(t *testing.T) {
+	if Name("deu") != "German" || Name("xyz") != "xyz" {
+		t.Error("names")
+	}
+
+	if Package("spa") != "tesseract-ocr-spa" || Package("chi_sim") != "tesseract-ocr-chi-sim" {
+		t.Error("packages")
+	}
+}

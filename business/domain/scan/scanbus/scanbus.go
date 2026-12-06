@@ -43,6 +43,8 @@ import (
 	"github.com/jroedel/scanner/business/domain/profile/profilebus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/foundation/escl"
+	"github.com/jroedel/scanner/foundation/ocr"
+	"github.com/jroedel/scanner/foundation/pdf"
 )
 
 // Scanners is the part of scannerbus a scan uses.
@@ -78,6 +80,10 @@ type Config struct {
 	Log *slog.Logger
 	Now func() time.Time
 
+	// OCR finds Tesseract (foundation/ocr), for a profile whose PDF is
+	// read. Nil is ocr.Find; the tests give one that says it isn't there.
+	OCR func(ctx context.Context) (ocr.Tesseract, error)
+
 	// Wake is how long to wait before asking a scanner again that answered
 	// "busy" to a new job: asleep, usually, and asking wakes it. Zero is
 	// three seconds; the tests make it short.
@@ -103,6 +109,15 @@ const (
 	Cancelled State = "cancelled"
 )
 
+// Step is what a scan still running is doing.
+type Step string
+
+const (
+	Collecting Step = ""           // the pages coming
+	Reading    Step = "reading"    // Tesseract making the PDF searchable
+	Assembling Step = "assembling" // the pages going into a PDF
+)
+
 // Scan is one scan, as the page shows it.
 type Scan struct {
 	ID      string
@@ -111,6 +126,7 @@ type Scan struct {
 	Folder  string // where its files go
 
 	State   State
+	Step    Step     // while scanning: what it is doing
 	Pages   int      // received so far
 	Files   []string // the files made, once it is over
 	Problem string   // why it failed, in a sentence
@@ -146,6 +162,10 @@ func New(cfg Config) *Business {
 
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+
+	if cfg.OCR == nil {
+		cfg.OCR = ocr.Find
 	}
 
 	if cfg.Wake <= 0 {
@@ -235,7 +255,7 @@ func (b *Business) Start(ctx context.Context, p profilebus.Profile) (Scan, error
 		defer unbusy()
 		defer cancel()
 
-		b.collect(runCtx, r, job, p)
+		b.collect(runCtx, r, job, p, set.Resolution)
 	}()
 
 	return snapshot, nil
@@ -327,7 +347,7 @@ func (b *Business) begin(ctx context.Context, s scannerbus.Scanner, p profilebus
 
 // collect takes the job's pages until there are no more, the scan is
 // cancelled, or something goes wrong, then names the files.
-func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p profilebus.Profile) {
+func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p profilebus.Profile, dpi int) {
 	folder := r.scan.Folder
 
 	var parts []part
@@ -362,13 +382,17 @@ func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p prof
 				return
 			}
 
-			files, err := b.name(folder, parts, p)
-			if err != nil {
-				b.finish(r, Failed, nil, "Scanner couldn't save the pages in "+folder+": "+err.Error()+".")
-				return
-			}
+			files, err := b.keep(ctx, r, folder, parts, p, dpi)
 
-			b.finish(r, Done, files, "")
+			switch {
+			case ctx.Err() != nil:
+				// Cancelled while the PDF was being made: nothing kept.
+				b.finish(r, Cancelled, nil, "")
+			case err != nil:
+				b.finish(r, Failed, nil, "Scanner couldn't save the pages in "+folder+": "+err.Error()+".")
+			default:
+				b.finish(r, Done, files, "")
+			}
 
 			return
 
@@ -385,8 +409,8 @@ func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p prof
 
 			var files []string
 			if len(parts) > 0 {
-				if named, nerr := b.name(folder, parts, p); nerr == nil {
-					files = named
+				if kept, kerr := b.keep(ctx, r, folder, parts, p, dpi); kerr == nil {
+					files = kept
 				}
 			}
 
@@ -395,6 +419,117 @@ func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p prof
 			return
 		}
 	}
+}
+
+// keep makes what the profile makes from the pages, and names it: the
+// pictures themselves, or one PDF of them, searchable when the profile
+// reads them and Tesseract can (docs/07). What it couldn't do is said in a
+// note on the scan, never a failure: a PDF that can't be searched is still
+// the scan.
+func (b *Business) keep(ctx context.Context, r *running, folder string, parts []part, p profilebus.Profile, dpi int) ([]string, error) {
+	if p.Output != profilebus.PDF {
+		return b.name(folder, parts, p)
+	}
+
+	tmp := filepath.Join(folder, ".scanning-"+r.scan.ID+".pdf.part")
+	defer os.Remove(tmp) // linked to its name by then, or not wanted
+
+	pages := make([]string, len(parts))
+	for i, pt := range parts {
+		pages[i] = pt.tmp
+	}
+
+	made := false
+
+	if p.OCR {
+		b.update(r, func(s *Scan) { s.Step = Reading })
+
+		if tess, langs, ok := b.reader(ctx, r, p); ok {
+			err := tess.PDF(ctx, pages, langs, dpi, tmp)
+
+			switch {
+			case ctx.Err() != nil:
+				return nil, ctx.Err()
+			case err != nil:
+				b.cfg.Log.Warn("couldn't make the PDF searchable", "scan", r.scan.ID, "err", err)
+				b.note(r, "Scanner couldn't make the PDF searchable ("+err.Error()+"), so it has no text to search.")
+			default:
+				made = true
+			}
+		}
+	}
+
+	if !made {
+		b.update(r, func(s *Scan) { s.Step = Assembling })
+
+		pdfPages := make([]pdf.Page, len(pages))
+		for i, pg := range pages {
+			pdfPages[i] = pdf.Page{Path: pg, DPI: dpi}
+		}
+
+		if err := pdf.WriteFile(tmp, pdfPages, b.cfg.Now()); err != nil {
+			return nil, err
+		}
+	}
+
+	return b.name(folder, []part{{tmp: tmp, ext: ".pdf"}}, p)
+}
+
+// reader is Tesseract and the profile's languages it has, or false when it
+// can't read the pages at all; a note says what is missing, and Settings
+// how to add it.
+func (b *Business) reader(ctx context.Context, r *running, p profilebus.Profile) (ocr.Tesseract, []string, bool) {
+	tess, err := b.cfg.OCR(ctx)
+	if err != nil {
+		if !errors.Is(err, ocr.ErrNotInstalled) {
+			b.cfg.Log.Warn("couldn't ask Tesseract", "err", err)
+		}
+
+		b.note(r, "Tesseract isn't installed, so the PDF has no text to search. Settings says how to install it.")
+
+		return tess, nil, false
+	}
+
+	var have, missing []string
+	for _, l := range p.Languages {
+		if tess.Has(l) {
+			have = append(have, l)
+		} else {
+			missing = append(missing, ocr.Name(l))
+		}
+	}
+
+	switch {
+	case len(have) == 0:
+		b.note(r, "Tesseract can't read "+list(missing)+" yet, so the PDF has no text to search. Settings says how to add it.")
+		return tess, nil, false
+	case len(missing) > 0:
+		read := make([]string, len(have))
+		for i, l := range have {
+			read[i] = ocr.Name(l)
+		}
+
+		b.note(r, "Tesseract can't read "+list(missing)+" yet, so the PDF was read in "+list(read)+" only. Settings says how to add it.")
+	}
+
+	return tess, have, true
+}
+
+// list is names as a sentence lists them: "German", "Spanish and German",
+// "English, Spanish and German".
+func list(names []string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	}
+
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+func (b *Business) note(r *running, n string) {
+	b.update(r, func(s *Scan) { s.Notes = append(s.Notes, n) })
 }
 
 // part is one page received, in its temporary file.

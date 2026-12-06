@@ -45,8 +45,10 @@ the order of the buttons; the first shown is the default, so reordering is
 choosing it. A preloaded profile missing from the file is there with its
 default values. Each holds its name, its scanner (or the default), source,
 colour, resolution, its folder (or the scans folder), and whether it is
-hidden. OCR and output come with doc 07; until then every profile keeps the
-pages as JPEG. A file name pattern and "start when paper is loaded" wait for
+hidden; and what it makes (a searchable PDF, a PDF, or a picture a page)
+and the languages a searchable PDF is read in. A profile written before
+outputs existed keeps making pictures, except Document, which becomes the
+searchable PDF it was meant to be. A file name pattern and "start when paper is loaded" wait for
 those to be decided (doc 07, doc 05).
 
 The Scan page's buttons are the profiles shown, each saying what it scans,

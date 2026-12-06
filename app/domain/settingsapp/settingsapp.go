@@ -22,8 +22,11 @@ import (
 	"strings"
 	"time"
 
+	"errors"
 	"github.com/jroedel/scanner/app/sdk/page"
+	"github.com/jroedel/scanner/business/domain/profile/profilebus"
 	"github.com/jroedel/scanner/business/domain/update/updatebus"
+	"github.com/jroedel/scanner/foundation/ocr"
 )
 
 //go:embed templates
@@ -38,6 +41,10 @@ type Config struct {
 	ConfigFile string
 	DataDir    string
 	ScansDir   string // where scans are saved (docs/07); set with scans = in the file
+
+	// FindOCR finds Tesseract (foundation/ocr), asked each time the page is
+	// made, so that one installed meanwhile is seen without a restart.
+	FindOCR func(ctx context.Context) (ocr.Tesseract, error)
 
 	// CloseAfter is how long without a request before the program closes;
 	// 0 is "keep it open" (docs/03, "When it closes").
@@ -77,6 +84,18 @@ type settingsView struct {
 	Saved   string
 	Updated bool // back from restarting into an update: this version
 	Updates *updatesView
+	OCR     ocrView
+}
+
+// ocrView is Tesseract as Settings shows it (docs/07, "Tesseract").
+type ocrView struct {
+	Installed bool
+	Version   string
+	Reads     string // the languages it can read, by name: "English and Spanish"
+	Missing   string // the default languages it can't
+	Several   bool   // more than one missing: "them", not "it"
+	Install   string // the line that installs what is missing
+	Problem   string
 }
 
 // Settings is the overview.
@@ -93,8 +112,74 @@ func (a *App) render(w http.ResponseWriter, r *http.Request, status int, problem
 		Closing: closing(a.cfg.CloseAfter),
 		Saved:   r.URL.Query().Get("saved"),
 		Updates: a.updates(),
+		OCR:     a.ocr(r.Context()),
 		Updated: a.cfg.Updates != nil && r.URL.Query().Get("updated") == a.cfg.Updates.Status().Version,
 	})
+}
+
+// ocr is whether Tesseract is installed and which of the default languages
+// it reads, with the line to install what is missing. Tesseract's English
+// comes with it on Ubuntu (tesseract-ocr depends on tesseract-ocr-eng).
+func (a *App) ocr(ctx context.Context) ocrView {
+	if a.cfg.FindOCR == nil {
+		return ocrView{}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	tess, err := a.cfg.FindOCR(ctx)
+
+	var v ocrView
+
+	switch {
+	case errors.Is(err, ocr.ErrNotInstalled):
+		pkgs := []string{"tesseract-ocr"}
+		for _, l := range profilebus.DefaultLanguages {
+			if l != "eng" {
+				pkgs = append(pkgs, ocr.Package(l))
+			}
+		}
+
+		v.Install = "sudo apt install " + strings.Join(pkgs, " ")
+
+		return v
+	case err != nil:
+		v.Problem = "Scanner couldn't ask Tesseract what it reads: " + err.Error()
+		return v
+	}
+
+	v.Installed, v.Version = true, tess.Version
+
+	var reads, missing, pkgs []string
+	for _, l := range tess.Languages {
+		reads = append(reads, ocr.Name(l))
+	}
+
+	for _, l := range profilebus.DefaultLanguages {
+		if !tess.Has(l) {
+			missing = append(missing, ocr.Name(l))
+			pkgs = append(pkgs, ocr.Package(l))
+		}
+	}
+
+	v.Reads, v.Missing, v.Several = sentenceList(reads), sentenceList(missing), len(missing) > 1
+
+	if len(pkgs) > 0 {
+		v.Install = "sudo apt install " + strings.Join(pkgs, " ")
+	}
+
+	return v
+}
+
+// sentenceList is names as a sentence lists them: "English, Spanish and
+// German".
+func sentenceList(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // closing is when the program closes, as Settings says it.

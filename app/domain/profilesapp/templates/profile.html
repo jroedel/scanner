@@ -44,7 +44,16 @@
 <p class="hint">Leave it empty to save in the scans folder, {{.ScansDir}}. ~/ is your home folder.</p>
 </div>
 
-<p class="hint">A searchable PDF, and which languages to read, are still to come; until then every profile saves its pages as JPEG.</p>
+<fieldset{{if eq .Field "output"}} aria-invalid="true"{{end}}>
+<legend>It makes</legend>
+{{range .Makes}}<label><input type="radio" name="makes" value="{{.Value}}"{{if .Chosen}} checked{{end}} required> {{.Words}}</label>
+{{end}}</fieldset>
+
+<fieldset{{if eq .Field "languages"}} aria-invalid="true"{{end}}>
+<legend>A searchable PDF is read in</legend>
+{{range .Languages}}<label><input type="checkbox" name="languages" value="{{.Value}}"{{if .Chosen}} checked{{end}}> {{.Words}}</label>
+{{end}}<p class="hint">Only the languages its pages are in: each one more makes reading slower, and a little less sure.</p>
+</fieldset>
 
 <button type="submit">Save</button>
 <a class="button quiet" href="/profiles">Cancel</a>

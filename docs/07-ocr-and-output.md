@@ -42,11 +42,16 @@ stays a choice in a profile, kept as it comes from a scanner that sends it.
   Never overwrite: a second scan in the same minute gets ` (2)`.
 - After a scan: **Open** and **Show in folder** on the Scan page.
 
-Built so far (milestones 3 and 4): one folder for every scan, `scans` in the
+Built so far (milestones 3 to 5): one folder for every scan, `scans` in the
 config, Scans in the documents folder by default (`~/Documents/Scans` on an
 English desktop, `~/Dokumente/Scans` on a German one, as `user-dirs.dirs`
-names it), made at the first scan. The names as above, with the pages kept
-as JPEG until the PDF arrives: `2026-12-05 14.32 Document-1.jpg`. Open and
+names it), made at the first scan. The names as above: one PDF,
+`2026-12-05 14.32 Document.pdf`, or a picture a page,
+`2026-12-05 14.32 Image.jpg`. A PDF that couldn't be read (Tesseract
+missing, a language pack missing, Tesseract failing) is still made, without
+text, and the scan says why; Settings shows Tesseract's version, the
+languages it reads, and the line to install what is missing. A jam keeps
+the pages that came as the profile makes them. Open and
 Show in folder on the scan's page and in the Scan page's last scans; Show in
 folder selects the files in the file manager. A profile may name a folder
 of its own (doc 06), used instead of the scans folder.

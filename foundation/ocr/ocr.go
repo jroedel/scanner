@@ -154,3 +154,28 @@ func said(stderr string, err error) string {
 
 	return strings.Join(lines[max(0, len(lines)-3):], " ")
 }
+
+// names are the languages a person here is likely to install, by
+// Tesseract's code, as a person says them.
+var names = map[string]string{
+	"eng": "English", "spa": "Spanish", "deu": "German", "fra": "French",
+	"ita": "Italian", "por": "Portuguese", "nld": "Dutch", "pol": "Polish",
+	"lat": "Latin", "chi_sim": "Chinese (simplified)", "chi_tra": "Chinese (traditional)",
+	"jpn": "Japanese", "kor": "Korean", "rus": "Russian", "ukr": "Ukrainian",
+	"vie": "Vietnamese", "tgl": "Tagalog",
+}
+
+// Name is a language's name, or its code for one not listed.
+func Name(code string) string {
+	if n, ok := names[code]; ok {
+		return n
+	}
+
+	return code
+}
+
+// Package is the Ubuntu package with a language's data: tesseract-ocr-spa,
+// tesseract-ocr-chi-sim.
+func Package(code string) string {
+	return "tesseract-ocr-" + strings.ReplaceAll(code, "_", "-")
+}
