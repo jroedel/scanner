@@ -1,0 +1,39 @@
+{{define "title"}}{{.Data.Preset}} · Scanner{{end}}
+{{define "scripts"}}<script type="module" src="{{asset "scan.mjs"}}"></script>{{end}}
+{{/* Without the script, a running scan's page reloads itself to count its
+   pages; with it, scan.mjs does that without the reload. */}}
+{{define "head"}}{{if .Data.Running}}<noscript><meta http-equiv="refresh" content="3"></noscript>{{end}}{{end}}
+{{define "content"}}
+{{with .Data}}
+<h1>{{.Preset}}</h1>
+{{if .Error}}<p class="notice" role="alert">{{.Error}}</p>{{end}}
+<section class="card" data-scan="{{.ID}}" data-state="{{.State}}">
+<h3>{{.Scanner}}</h3>
+<p class="status" aria-live="polite">{{.Words}}</p>
+{{range .Notes}}<p class="hint">{{.}}</p>{{end}}
+{{if .Running}}
+<form method="post" action="/scans/{{.ID}}/cancel" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<button type="submit" class="quiet">Cancel</button>
+</form>
+{{end}}
+{{if .Files}}
+<ul class="files">
+{{range .Files}}
+<li><span class="file-name">{{.Name}}</span>
+<form method="post" action="/scans/{{$.Data.ID}}/open" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<input type="hidden" name="file" value="{{.Index}}">
+<button type="submit" class="quiet">Open</button>
+</form></li>
+{{end}}
+</ul>
+<form method="post" action="/scans/{{.ID}}/show" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<button type="submit">Show in folder</button>
+</form>
+{{end}}
+</section>
+{{if not .Running}}<p><a class="button quiet" href="/">Scan again</a></p>{{end}}
+{{end}}
+{{end}}

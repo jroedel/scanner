@@ -1,6 +1,7 @@
 package paths_test
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,5 +60,39 @@ func TestXDGIsHonoured(t *testing.T) {
 
 	if d.Config != "/x/config/app" || d.Data != "/x/data/app" {
 		t.Errorf("got %+v", d)
+	}
+}
+
+func TestDocumentsIsTheFolderTheDesktopNames(t *testing.T) {
+	home, config := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", config)
+
+	cases := map[string]string{
+		"": filepath.Join(home, "Documents"), // no file
+		"XDG_DESKTOP_DIR=\"$HOME/Schreibtisch\"\nXDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\n": filepath.Join(home, "Dokumente"),
+		"# written by xdg-user-dirs-update\nXDG_DOCUMENTS_DIR=\"/srv/papers\"\n":          "/srv/papers",
+		"XDG_DOCUMENTS_DIR=\"$HOME/\"\n":                                                  filepath.Join(home, "Documents"), // "none"
+		"XDG_DOCUMENTS_DIR=\"relative\"\n":                                                filepath.Join(home, "Documents"),
+	}
+
+	for file, want := range cases {
+		path := filepath.Join(config, "user-dirs.dirs")
+		os.Remove(path)
+
+		if file != "" {
+			if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		d, err := paths.For("scanner")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if d.Documents != want {
+			t.Errorf("with %q: Documents = %s, want %s", file, d.Documents, want)
+		}
 	}
 }

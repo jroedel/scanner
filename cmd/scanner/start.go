@@ -24,10 +24,12 @@ import (
 	"github.com/jroedel/scanner/app/sdk/muxer"
 	"github.com/jroedel/scanner/app/sdk/page"
 	"github.com/jroedel/scanner/app/sdk/presence"
+	"github.com/jroedel/scanner/business/domain/scan/scanbus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/business/domain/scanner/stores/scannerfile"
 	"github.com/jroedel/scanner/business/domain/update/updatebus"
 	"github.com/jroedel/scanner/foundation/browser"
+	"github.com/jroedel/scanner/foundation/desktop"
 	"github.com/jroedel/scanner/foundation/escl"
 	"github.com/jroedel/scanner/foundation/lockfile"
 	"github.com/jroedel/scanner/foundation/logger"
@@ -85,7 +87,7 @@ func start(opt options, stdout, stderr io.Writer) (*relaunch, error) {
 	// set. Let go of it on the way out, before the file is closed.
 	defer debug.SetCrashOutput(nil, debug.CrashOptions{})
 
-	log.Info("starting", "version", version, "config", cfg.file, "data", cfg.Data)
+	log.Info("starting", "version", version, "config", cfg.file, "data", cfg.Data, "scans", cfg.Scans)
 
 	// The last update first, before anything a bad release could break
 	// (reconcile-checks' docs/10, "Rollback, twice over"). A build whose key
@@ -148,11 +150,23 @@ func start(opt options, stdout, stderr io.Writer) (*relaunch, error) {
 	// asked over eSCL. The eSCL client dials .local names through mDNS too,
 	// which a pure-Go build can't otherwise resolve (foundation/mdns).
 	finder := &mdns.Resolver{}
+	esclClient := &escl.Client{Dial: finder.Dialer(nil)}
 	scanners := scannerbus.New(scannerbus.Config{
 		Store:  scannerfile.New(cfg.file),
 		Finder: finder,
-		ESCL:   &escl.Client{Dial: finder.Dialer(nil)},
+		ESCL:   esclClient,
 		Log:    log,
+	})
+
+	// Scanning, into the scans folder. A scan holds the program open: no
+	// idle close and no restart into an update until it is over (Busy,
+	// below, is the tracker's).
+	scans := scanbus.New(scanbus.Config{
+		Scanners: scanners,
+		ESCL:     esclClient,
+		Folder:   cfg.Scans,
+		Hold:     tracker.Hold,
+		Log:      log,
 	})
 
 	// Find the added scanners again by their UUIDs, once, in the
@@ -196,10 +210,13 @@ func start(opt options, stdout, stderr io.Writer) (*relaunch, error) {
 		Quit:       quit,
 		ConfigFile: cfg.file,
 		DataDir:    cfg.Data,
+		ScansDir:   cfg.Scans,
 		CloseAfter: cfg.CloseAfter.Duration,
 		Updates:    updates,
 		Context:    ctx,
 		Scanners:   scanners,
+		Scans:      scans,
+		Desktop:    desktop.Desktop{},
 	})
 	if err != nil {
 		ln.Close()

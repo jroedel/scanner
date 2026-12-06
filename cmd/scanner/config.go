@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -39,6 +40,14 @@ type config struct {
 	// --config, a folder named data beside the config file, so that a
 	// development run never touches the real one (CLAUDE.md, section 6).
 	Data string `toml:"data"`
+
+	// Scans is the folder scans are saved in (docs/07, "Folders and
+	// names"). Empty means Scans in the person's documents folder; with
+	// --config, a folder named scans beside the config file, so that a
+	// development run's invented pages never land among the person's real
+	// scans (CLAUDE.md, section 6). It is made at the first scan, not here:
+	// someone who only opens the program to look at it gets no new folder.
+	Scans string `toml:"scans"`
 
 	Port int `toml:"port"`
 
@@ -89,6 +98,7 @@ func loadConfig(path string) (config, error) {
 
 		path = filepath.Join(dirs.Config, "config.toml")
 		c.Data = dirs.Data
+		c.Scans = filepath.Join(dirs.Documents, "Scans")
 	} else {
 		abs, err := filepath.Abs(path)
 		if err != nil {
@@ -97,6 +107,7 @@ func loadConfig(path string) (config, error) {
 
 		path = abs
 		c.Data = filepath.Join(filepath.Dir(path), "data")
+		c.Scans = filepath.Join(filepath.Dir(path), "scans")
 	}
 
 	c.file = path
@@ -122,6 +133,16 @@ func loadConfig(path string) (config, error) {
 
 	if !filepath.IsAbs(c.Data) {
 		c.Data = filepath.Join(filepath.Dir(path), c.Data)
+	}
+
+	if home, err := os.UserHomeDir(); err == nil {
+		if rest, ok := strings.CutPrefix(c.Scans, "~/"); ok {
+			c.Scans = filepath.Join(home, rest)
+		}
+	}
+
+	if !filepath.IsAbs(c.Scans) {
+		c.Scans = filepath.Join(filepath.Dir(path), c.Scans)
 	}
 
 	if err := os.MkdirAll(c.Data, 0o700); err != nil {

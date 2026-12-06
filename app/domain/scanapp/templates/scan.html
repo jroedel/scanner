@@ -5,6 +5,43 @@
 {{with .Data}}
 {{if .Error}}<p class="notice" role="alert">{{.Error}}</p>{{end}}
 {{if .Scanners}}
+{{if .Presets}}
+<div class="presets">
+{{range .Presets}}
+<form method="post" action="/scans">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<input type="hidden" name="preset" value="{{.Key}}">
+<button type="submit" class="preset"><span class="preset-name">{{.Name}}</span><span class="preset-words">{{.Words}}</span></button>
+</form>
+{{end}}
+</div>
+<p class="hint">On {{.Default}}, saved in {{.Folder}}.</p>
+{{end}}
+
+{{if .Recent}}
+<h2>Last scans</h2>
+<ul class="scans">
+{{range .Recent}}
+<li class="scan-line" data-state="{{.State}}">
+<p><a href="/scans/{{.ID}}">{{.Preset}} at {{.When}}</a> · {{.Words}}</p>
+{{if .Files}}<div class="actions">
+<form method="post" action="/scans/{{.ID}}/open" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<input type="hidden" name="file" value="0"><input type="hidden" name="from" value="home">
+<button type="submit" class="quiet">Open</button>
+</form>
+<form method="post" action="/scans/{{.ID}}/show" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<input type="hidden" name="from" value="home">
+<button type="submit" class="quiet">Show in folder</button>
+</form>
+</div>{{end}}
+</li>
+{{end}}
+</ul>
+{{end}}
+
+<h2>Scanners</h2>
 {{range .Scanners}}
 <section class="card" data-scanner="{{.ID}}">
 <h3>{{.Name}}{{if .Default}} <span class="tag">Default</span>{{end}}</h3>
@@ -13,7 +50,6 @@
 </section>
 {{end}}
 <noscript><p class="hint">Without JavaScript this page doesn't change by itself: reload it to see whether a scanner is ready.</p></noscript>
-<p class="hint">Scanning from here is the next part to arrive; it will appear on this page by itself when it does.</p>
 <p><a class="button quiet" href="/scanners">Scanners</a></p>
 {{else}}
 <p>No scanner added yet.</p>

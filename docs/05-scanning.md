@@ -20,6 +20,14 @@ more (600 dpi on a 300 dpi scanner) uses the nearest offered and says so.
 Pages received so far, shown live; **Cancel** deletes the job on the
 scanner and keeps nothing.
 
+Built (milestone 3): a button starts the scan and opens that scan's own page,
+which counts the pages as they arrive ("Scanning on Office… 3 pages so
+far.") and offers Cancel; when the scan is over it shows the files. A
+scanner that refuses before the first page (feeder empty, busy, out of
+reach, its identity changed) is said on the Scan page, and nothing is
+started. One scan at a time on a scanner; while one runs, Scanner neither
+closes for being idle nor restarts into an update.
+
 ## Errors, in the person's words
 
 Feeder empty; paper jam; scanner busy (someone at its panel); asleep (woken
