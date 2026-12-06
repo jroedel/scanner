@@ -1,0 +1,664 @@
+// Package scanbus is a scan (docs/05-scanning.md): one button pressed, a
+// scanner and a preset, pages coming in one by one, and the files they make
+// in the scans folder.
+//
+// A scan is started by Start and runs in the background, so that the page
+// can show its pages arriving and offer Cancel; Scan says where it is.
+// Pages are written to temporary files beside their final names and given
+// those names only when the scan is over: a scan cancelled keeps nothing
+// (docs/05, "Progress and cancel"); one that stopped half way, at a jam,
+// keeps the pages that came, and says how many.
+//
+// While a scan runs, the program is held open (Config.Hold): it doesn't
+// close for being idle, and doesn't restart into an update, until the scan
+// is over (docs/03, docs/08 step 3).
+//
+// Names (docs/07, "Folders and names"): the date and time and the preset,
+// "2026-12-05 14.32 Document.jpg", or with "-1", "-2" for several pages;
+// never over an existing file, a second scan in the same minute getting
+// " (2)".
+package scanbus
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
+	"github.com/jroedel/scanner/foundation/escl"
+)
+
+// Scanners is the part of scannerbus a scan uses.
+type Scanners interface {
+	Scanners() ([]scannerbus.Scanner, error)
+	Scanner(id string) (scannerbus.Scanner, error)
+	Locate(ctx context.Context, id string) (scannerbus.Scanner, error)
+}
+
+// ESCL is the part of foundation/escl a scan uses.
+type ESCL interface {
+	Capabilities(ctx context.Context, s escl.Scanner) (escl.Capabilities, error)
+	Status(ctx context.Context, s escl.Scanner) (escl.Status, error)
+	Start(ctx context.Context, s escl.Scanner, set escl.Settings) (escl.Job, error)
+	NextPage(ctx context.Context, j escl.Job, w io.Writer) (string, error)
+	Cancel(ctx context.Context, j escl.Job) error
+}
+
+// Config is what a scan needs.
+type Config struct {
+	Scanners Scanners
+	ESCL     ESCL
+
+	// Folder is where scans are saved: ~/Documents/Scans, or a
+	// development config's own (cmd/scanner).
+	Folder string
+
+	// Hold keeps the program open while a scan runs, and returns what lets
+	// it go (presence.Tracker.Hold). Nil holds nothing (tests).
+	Hold func() (release func())
+
+	Log *slog.Logger
+	Now func() time.Time
+
+	// Wake is how long to wait before asking a scanner again that answered
+	// "busy" to a new job: asleep, usually, and asking wakes it. Zero is
+	// three seconds; the tests make it short.
+	Wake time.Duration
+}
+
+// Invalid is a scan refused before it started, with a sentence that says
+// what to do.
+type Invalid struct{ Sentence string }
+
+func (e Invalid) Error() string { return e.Sentence }
+
+// ErrNotFound is a scan ID that names no scan this run of the program made.
+var ErrNotFound = errors.New("there is no such scan")
+
+// State is where a scan is.
+type State string
+
+const (
+	Scanning  State = "scanning"
+	Done      State = "done"
+	Failed    State = "failed"
+	Cancelled State = "cancelled"
+)
+
+// Scan is one scan, as the page shows it.
+type Scan struct {
+	ID      string
+	Preset  string // "Document"
+	Scanner string // the scanner's name
+
+	State   State
+	Pages   int      // received so far
+	Files   []string // the files made, once it is over
+	Problem string   // why it failed, in a sentence
+	Notes   []string // where it differed from the preset
+
+	Started, Finished time.Time
+}
+
+// Business is the rules.
+type Business struct {
+	cfg Config
+
+	mu      sync.Mutex
+	scans   map[string]*running
+	recent  []string          // scan IDs, newest last
+	busyFor map[string]string // scanner ID → the scan running on it
+}
+
+type running struct {
+	scan   Scan
+	cancel context.CancelFunc
+}
+
+// keep is how many scans the program remembers, for the Scan page's "last
+// scans". In memory: they are files in the folder, which is the record.
+const keep = 10
+
+// New makes one.
+func New(cfg Config) *Business {
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+
+	if cfg.Wake <= 0 {
+		cfg.Wake = 3 * time.Second
+	}
+
+	return &Business{cfg: cfg, scans: map[string]*running{}, busyFor: map[string]string{}}
+}
+
+// startWithin bounds everything before the first page: asking the scanner
+// what it offers, whether its feeder is loaded, and starting the job,
+// waking it if need be.
+const startWithin = 30 * time.Second
+
+// Start begins a scan with preset on the scanner scannerID, or on the
+// default scanner when scannerID is empty. It returns once the scanner has
+// accepted the job, or with why it didn't; the pages then come in the
+// background. ctx is the program's own, not the request's: a scan outlives
+// the page that started it.
+func (b *Business) Start(ctx context.Context, scannerID string, p Preset) (Scan, error) {
+	s, err := b.scanner(scannerID)
+	if err != nil {
+		return Scan{}, err
+	}
+
+	b.mu.Lock()
+	if other, busy := b.busyFor[s.ID]; busy {
+		// other is "starting" while the first press is still waiting for
+		// the scanner to accept its job; there is no scan to name yet.
+		what := ""
+		if r, ok := b.scans[other]; ok {
+			what = " (" + r.scan.Preset + ")"
+		}
+
+		b.mu.Unlock()
+
+		return Scan{}, Invalid{s.Name + " is already scanning" + what + ". Wait for it to finish, or cancel it."}
+	}
+	b.busyFor[s.ID] = "starting"
+	b.mu.Unlock()
+
+	release := func() {}
+	if b.cfg.Hold != nil {
+		release = b.cfg.Hold()
+	}
+
+	unbusy := func() {
+		b.mu.Lock()
+		delete(b.busyFor, s.ID)
+		b.mu.Unlock()
+		release()
+	}
+
+	startCtx, cancelStart := context.WithTimeout(ctx, startWithin)
+	defer cancelStart()
+
+	s, set, notes, job, err := b.begin(startCtx, s, p)
+	if err != nil {
+		unbusy()
+		return Scan{}, err
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	r := &running{
+		scan: Scan{
+			ID: strings.ToLower(rand.Text()[:10]), Preset: p.Name, Scanner: s.Name,
+			State: Scanning, Notes: notes, Started: b.cfg.Now(),
+		},
+		cancel: cancel,
+	}
+
+	b.mu.Lock()
+	b.scans[r.scan.ID] = r
+	b.busyFor[s.ID] = r.scan.ID
+	b.recent = append(b.recent, r.scan.ID)
+	b.forget()
+	snapshot := r.scan
+	b.mu.Unlock()
+
+	b.cfg.Log.Info("scanning", "scan", r.scan.ID, "preset", p.Name, "scanner", s.Name,
+		"source", set.Source, "duplex", set.Duplex, "mode", set.ColorMode, "dpi", set.Resolution)
+
+	go func() {
+		defer unbusy()
+		defer cancel()
+
+		b.collect(runCtx, r, job, p)
+	}()
+
+	return snapshot, nil
+}
+
+// scanner is the scanner asked for, or the default.
+func (b *Business) scanner(id string) (scannerbus.Scanner, error) {
+	if id != "" {
+		s, err := b.cfg.Scanners.Scanner(id)
+		if errors.Is(err, scannerbus.ErrNotFound) {
+			return s, Invalid{"That scanner isn't added any more. Choose another in Scanners."}
+		}
+
+		return s, err
+	}
+
+	list, err := b.cfg.Scanners.Scanners()
+	if err != nil {
+		return scannerbus.Scanner{}, err
+	}
+
+	if i := slices.IndexFunc(list, func(s scannerbus.Scanner) bool { return s.Default }); i >= 0 {
+		return list[i], nil
+	}
+
+	return scannerbus.Scanner{}, Invalid{"No scanner is added yet. Add one in Scanners, then press the button again."}
+}
+
+// begin asks the scanner what it offers, checks its feeder, and starts the
+// job: everything a person waits for before the first page.
+func (b *Business) begin(ctx context.Context, s scannerbus.Scanner, p Preset) (scannerbus.Scanner, escl.Settings, []string, escl.Job, error) {
+	caps, err := b.cfg.ESCL.Capabilities(ctx, s.ESCL())
+
+	// Not where it was: look for it on the network by its UUID, once
+	// (docs/04, "Knowing one again"), before giving up.
+	if isA[escl.Unreachable](err) && s.UUID != "" {
+		if moved, lerr := b.cfg.Scanners.Locate(ctx, s.ID); lerr == nil && moved.URL != s.URL {
+			s = moved
+			caps, err = b.cfg.ESCL.Capabilities(ctx, s.ESCL())
+		}
+	}
+
+	if err != nil {
+		return s, escl.Settings{}, nil, escl.Job{}, b.words(err, s, p)
+	}
+
+	set, notes, err := choose(caps, p)
+	if err != nil {
+		return s, set, nil, escl.Job{}, err
+	}
+
+	// An empty feeder is said before the job, in words a person can act on:
+	// scanners refuse such a job with "busy", which says nothing useful.
+	if set.Source == escl.Feeder {
+		if st, err := b.cfg.ESCL.Status(ctx, s.ESCL()); err == nil {
+			switch st.ADF {
+			case escl.ADFEmpty, escl.ADFProcessing:
+				return s, set, nil, escl.Job{}, Invalid{"The feeder is empty. Put the pages in " + s.Name + "'s feeder, then press " + p.Name + " again."}
+			case escl.ADFJam:
+				return s, set, nil, escl.Job{}, Invalid{"Paper is jammed in " + s.Name + "'s feeder. Clear it, then press " + p.Name + " again."}
+			case escl.ADFDoorOpen:
+				return s, set, nil, escl.Job{}, Invalid{s.Name + "'s feeder cover is open. Close it, then press " + p.Name + " again."}
+			}
+		}
+	}
+
+	// A scanner asleep answers "busy" until asking has woken it.
+	var job escl.Job
+
+	for try := 1; ; try++ {
+		job, err = b.cfg.ESCL.Start(ctx, s.ESCL(), set)
+		if err == nil || !isA[escl.Busy](err) || try == 3 {
+			break
+		}
+
+		select {
+		case <-ctx.Done():
+			return s, set, nil, escl.Job{}, b.words(ctx.Err(), s, p)
+		case <-time.After(b.cfg.Wake):
+		}
+	}
+
+	if err != nil {
+		return s, set, nil, escl.Job{}, b.words(err, s, p)
+	}
+
+	return s, set, notes, job, nil
+}
+
+// collect takes the job's pages until there are no more, the scan is
+// cancelled, or something goes wrong, then names the files.
+func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p Preset) {
+	var parts []part
+
+	defer func() {
+		// Whatever ended it, no temporary file is left behind: a page kept
+		// is linked to its final name first, so removing its temporary
+		// name keeps the page.
+		for _, pt := range parts {
+			os.Remove(pt.tmp)
+		}
+	}()
+
+	if err := os.MkdirAll(b.cfg.Folder, 0o755); err != nil {
+		b.finish(r, Failed, nil, "Scanner couldn't make the scans folder "+b.cfg.Folder+": "+err.Error()+".")
+		b.cancelJob(job)
+		return
+	}
+
+	for {
+		pt, err := b.page(ctx, job)
+
+		switch {
+		case err == nil:
+			parts = append(parts, pt)
+			b.update(r, func(s *Scan) { s.Pages = len(parts) })
+			continue
+
+		case errors.Is(err, escl.ErrNoMorePages):
+			if len(parts) == 0 {
+				b.finish(r, Failed, nil, "The scanner gave no pages. If the paper is in the feeder, press "+p.Name+" again.")
+				return
+			}
+
+			files, err := b.name(parts, p)
+			if err != nil {
+				b.finish(r, Failed, nil, "Scanner couldn't save the pages in "+b.cfg.Folder+": "+err.Error()+".")
+				return
+			}
+
+			b.finish(r, Done, files, "")
+
+			return
+
+		case ctx.Err() != nil:
+			b.cancelJob(job)
+			b.finish(r, Cancelled, nil, "")
+
+			return
+
+		default:
+			// Stopped half way: keep what came, and say why it stopped.
+			problem := b.stopped(err, job, len(parts), p)
+			b.cancelJob(job)
+
+			var files []string
+			if len(parts) > 0 {
+				if named, nerr := b.name(parts, p); nerr == nil {
+					files = named
+				}
+			}
+
+			b.finish(r, Failed, files, problem)
+
+			return
+		}
+	}
+}
+
+// part is one page received, in its temporary file.
+type part struct {
+	tmp string
+	ext string
+}
+
+// page receives one page into a temporary file in the scans folder.
+func (b *Business) page(ctx context.Context, job escl.Job) (part, error) {
+	f, err := os.CreateTemp(b.cfg.Folder, ".scanning-*.part")
+	if err != nil {
+		return part{}, err
+	}
+
+	mime, err := b.cfg.ESCL.NextPage(ctx, job, f)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+
+	if err != nil {
+		os.Remove(f.Name())
+		return part{}, err
+	}
+
+	return part{tmp: f.Name(), ext: extension(mime)}, nil
+}
+
+// name gives the pages their final names: "2026-12-05 14.32 Document.jpg"
+// for one, "…Document-1.jpg" and on for several; " (2)" and on when the
+// minute's name is taken. Never over an existing file: each is linked to
+// its name, which fails rather than replaces.
+func (b *Business) name(parts []part, p Preset) ([]string, error) {
+	stem := b.cfg.Now().Format("2006-01-02 15.04") + " " + cleanName(p.Name)
+
+	for n := 1; n < 1000; n++ {
+		base := stem
+		if n > 1 {
+			base += " (" + strconv.Itoa(n) + ")"
+		}
+
+		names := make([]string, len(parts))
+		for i, pt := range parts {
+			names[i] = base + pt.ext
+			if len(parts) > 1 {
+				names[i] = base + "-" + strconv.Itoa(i+1) + pt.ext
+			}
+		}
+
+		if taken(b.cfg.Folder, base) {
+			continue
+		}
+
+		files, err := linkAll(b.cfg.Folder, parts, names)
+		if errors.Is(err, fs.ErrExist) {
+			continue // made by another program meanwhile: the next number
+		}
+
+		return files, err
+	}
+
+	return nil, errors.New("every name for this minute is taken")
+}
+
+// taken reports whether any file in folder already starts with base and a
+// name's next character: "base.jpg", "base-1.jpg".
+func taken(folder, base string) bool {
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return false
+	}
+
+	for _, e := range entries {
+		n := e.Name()
+		if strings.HasPrefix(n, base) && len(n) > len(base) && (n[len(base)] == '.' || n[len(base)] == '-') {
+			return true
+		}
+	}
+
+	return false
+}
+
+// linkAll links each part to its name, all or none: a name already there
+// undoes the ones made, and is fs.ErrExist.
+func linkAll(folder string, parts []part, names []string) ([]string, error) {
+	var made []string
+
+	for i, pt := range parts {
+		path := filepath.Join(folder, names[i])
+
+		if err := os.Link(pt.tmp, path); err != nil {
+			for _, m := range made {
+				os.Remove(m)
+			}
+
+			return nil, err
+		}
+
+		made = append(made, path)
+	}
+
+	return made, nil
+}
+
+// cleanName keeps a preset's name usable as part of a file name.
+func cleanName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if r == '/' || r == 0 || r == '\\' {
+			return '-'
+		}
+		return r
+	}, strings.TrimSpace(name))
+
+	return cmp.Or(name, "Scan")
+}
+
+// stopped is why a scan stopped half way, in words: the scanner's status
+// says a jam, or the connection's error does.
+func (b *Business) stopped(err error, job escl.Job, got int, p Preset) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	came := ""
+	if got > 0 {
+		came = fmt.Sprintf(" The %s that came before it %s saved.", plural(got, "page"), map[bool]string{true: "is", false: "are"}[got == 1])
+	}
+
+	if st, serr := b.cfg.ESCL.Status(ctx, job.Scanner); serr == nil && st.ADF == escl.ADFJam {
+		return fmt.Sprintf("Paper jammed in the feeder after page %d. Clear it, put the rest of the pages in, and press %s again.%s", got, p.Name, came)
+	}
+
+	return "The scan stopped: " + sentence(err) + came
+}
+
+// cancelJob tells the scanner to stop, with a context of its own: the
+// scan's may be the one that ended.
+func (b *Business) cancelJob(job escl.Job) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := b.cfg.ESCL.Cancel(ctx, job); err != nil {
+		b.cfg.Log.Warn("couldn't cancel the job on the scanner", "err", err)
+	}
+}
+
+// words is an error before the first page, as a person should read it.
+func (b *Business) words(err error, s scannerbus.Scanner, p Preset) error {
+	switch {
+	case isA[escl.PinChanged](err), errors.Is(err, escl.ErrNotPinned):
+		return Invalid{s.Name + "'s identity changed since it was added. Look at it in Scanners before scanning."}
+	case isA[escl.Busy](err):
+		return Invalid{s.Name + " is busy: someone may be using it at its panel. Press " + p.Name + " again when it's free."}
+	case isA[escl.Unreachable](err), errors.Is(err, context.DeadlineExceeded):
+		return Invalid{s.Name + " can't be reached. Check that it is on and on the network, then press " + p.Name + " again."}
+	}
+
+	return Invalid{s.Name + " didn't scan: " + sentence(err)}
+}
+
+// --- state ------------------------------------------------------------------------
+
+func (b *Business) update(r *running, change func(*Scan)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	change(&r.scan)
+}
+
+func (b *Business) finish(r *running, st State, files []string, problem string) {
+	b.update(r, func(s *Scan) {
+		s.State, s.Files, s.Problem, s.Finished = st, files, problem, b.cfg.Now()
+	})
+
+	b.cfg.Log.Info("scan over", "scan", r.scan.ID, "state", st, "pages", r.scan.Pages, "files", len(files))
+}
+
+// forget drops the oldest finished scans beyond keep. A scan still running
+// is never dropped, however many are newer: its page is polling it, and
+// Cancel must still find it.
+func (b *Business) forget() {
+	for i := 0; len(b.recent) > keep && i < len(b.recent); {
+		id := b.recent[i]
+		if b.scans[id].scan.State == Scanning {
+			i++
+			continue
+		}
+
+		delete(b.scans, id)
+		b.recent = slices.Delete(b.recent, i, i+1)
+	}
+}
+
+// Scan is where scan id is.
+func (b *Business) Scan(id string) (Scan, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	r, ok := b.scans[id]
+	if !ok {
+		return Scan{}, ErrNotFound
+	}
+
+	s := r.scan
+	s.Files = slices.Clone(s.Files)
+	s.Notes = slices.Clone(s.Notes)
+
+	return s, nil
+}
+
+// Recent is the scans this run of the program made, newest first.
+func (b *Business) Recent() []Scan {
+	b.mu.Lock()
+	ids := slices.Clone(b.recent)
+	b.mu.Unlock()
+
+	out := make([]Scan, 0, len(ids))
+	for _, id := range slices.Backward(ids) {
+		if s, err := b.Scan(id); err == nil {
+			out = append(out, s)
+		}
+	}
+
+	return out
+}
+
+// Cancel stops a scan and keeps nothing of it.
+func (b *Business) Cancel(id string) error {
+	b.mu.Lock()
+	r, ok := b.scans[id]
+	b.mu.Unlock()
+
+	if !ok {
+		return ErrNotFound
+	}
+
+	r.cancel()
+
+	return nil
+}
+
+// Busy reports whether any scan is running.
+func (b *Business) Busy() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return len(b.busyFor) > 0
+}
+
+// --- small things ---------------------------------------------------------------
+
+func isA[T error](err error) bool { _, ok := errors.AsType[T](err); return ok }
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+
+	return strconv.Itoa(n) + " " + word + "s"
+}
+
+// sentence is an error as a person reads it: a capital first letter and a
+// full stop.
+func sentence(err error) string {
+	if err == nil {
+		return ""
+	}
+
+	s := err.Error()
+	if s == "" {
+		return ""
+	}
+
+	s = strings.ToUpper(s[:1]) + s[1:]
+	if !strings.HasSuffix(s, ".") {
+		s += "."
+	}
+
+	return s
+}
