@@ -105,3 +105,69 @@ func writeIfChanged(path string, data []byte, mode os.FileMode) error {
 
 	return os.Rename(tmp, path)
 }
+
+// configHome is $XDG_CONFIG_HOME, or ~/.config.
+func configHome() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+
+	return cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config")), nil
+}
+
+// AutostartPath is where the entry that starts the program at login is: a
+// .desktop file in the autostart folder (the freedesktop.org Desktop
+// Application Autostart Specification, which GNOME on Ubuntu follows).
+func AutostartPath(s Shortcut) (string, error) {
+	cfg, err := configHome()
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(cfg, "autostart", s.ID+".desktop"), nil
+}
+
+// Autostart starts the program at login, with args: written when missing
+// or different, so that it follows the program if it moves. The icon is
+// the menu entry's (Ensure).
+func Autostart(s Shortcut, args ...string) error {
+	path, err := AutostartPath(s)
+	if err != nil {
+		return err
+	}
+
+	entry := desktop(s)
+
+	// The arguments after the quoted program: simple words only, which
+	// need no quoting (the program's own flags).
+	for _, a := range args {
+		if strings.ContainsAny(a, " \t\n\"'\\$`%") {
+			return fmt.Errorf("shortcut: %q needs quoting in an Exec line, which Autostart doesn't do", a)
+		}
+	}
+
+	if len(args) > 0 {
+		entry = strings.Replace(entry, "\nIcon=", " "+strings.Join(args, " ")+"\nIcon=", 1)
+	}
+
+	// Some moments after login, for the network to be up: the program's
+	// first act is finding its scanners again.
+	entry += "X-GNOME-Autostart-enabled=true\nX-GNOME-Autostart-Delay=10\n"
+
+	return writeIfChanged(path, []byte(entry), 0o644)
+}
+
+// RemoveAutostart takes the login entry away, if there is one.
+func RemoveAutostart(s Shortcut) error {
+	path, err := AutostartPath(s)
+	if err != nil {
+		return err
+	}
+
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
+	return nil
+}

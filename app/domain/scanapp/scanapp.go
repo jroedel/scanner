@@ -157,7 +157,7 @@ func (a *App) home(w http.ResponseWriter, r *http.Request, status int, problem s
 
 			if watching && a.cfg.CloseAfter > 0 {
 				v.Closes = "Scanner closes after " + span(a.cfg.CloseAfter) + " with nothing done, and stops watching the feeder until it is opened again. " +
-					"To watch it all day, set close_after = \"0\" in the settings file: Scanner then stays open until you choose Quit."
+					"To watch it all day, set close_after = \"0\" in the settings file: Scanner then stays open until you choose Quit, and starts when you log in."
 			}
 		}
 	}

@@ -24,7 +24,13 @@ Idle means: no scan, and no request from a page, for that long. Never while a
 scan is running or a file is being made. When the page loses its server it
 says so plainly: "Scanner has closed. Open it again from its icon."
 
-To decide: start at login (an autostart entry) when "keep it open" is chosen?
+**Kept open, it starts at login** (Jeff, 5 Dec 2026): an autostart entry,
+`~/.config/autostart/scanner.desktop`, which starts it without opening a
+page (`--no-browser`), ten seconds after login for the network to be up;
+its icon then opens a page through the copy already running. The installed
+copy adds the entry at each start when `close_after = "0"` and removes it
+otherwise; a development run never touches it. So a computer restarted
+overnight is watching its feeder again by morning (doc 05).
 
 ## The port and security
 
@@ -60,7 +66,8 @@ profile or a setting, quit.
 
 ## Open questions
 
-1. Autostart at login when "keep it open" is chosen?
+1. ~~Autostart at login when "keep it open" is chosen?~~ **Yes** (Jeff, 5
+   Dec 2026); see "When it closes".
 2. A desktop notification when a scan finishes (the page may be closed)?
 3. Does "idle" count a page just left open on screen? The skeleton says
    no, taking "no request from a page" literally: a page left open doesn't

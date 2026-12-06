@@ -92,6 +92,10 @@ func start(opt options, stdout, stderr io.Writer) (*relaunch, error) {
 
 	log.Info("starting", "version", version, "config", cfg.file, "data", cfg.Data, "scans", cfg.Scans)
 
+	// Kept open, Scanner starts at login; with an idle time, it doesn't.
+	// Read at every start, since the setting is the config file's.
+	atLogin := loginEntry(opt, cfg.CloseAfter.Duration == 0, log)
+
 	// The last update first, before anything a bad release could break
 	// (reconcile-checks' docs/10, "Rollback, twice over"). A build whose key
 	// can't be read still starts: it can't update, and says so, but a person
@@ -225,6 +229,7 @@ func start(opt options, stdout, stderr io.Writer) (*relaunch, error) {
 		DataDir:    cfg.Data,
 		ScansDir:   cfg.Scans,
 		CloseAfter: cfg.CloseAfter.Duration,
+		AtLogin:    atLogin,
 		Updates:    updates,
 		Context:    ctx,
 		Scanners:   scanners,
