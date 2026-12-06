@@ -1,7 +1,10 @@
 package escl_test
 
 import (
+	"crypto/tls"
 	"errors"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -267,5 +270,61 @@ func TestOtherPrefixesAndARangeOfResolutions(t *testing.T) {
 
 	if p := caps.Platen; p.MinResolution != 75 || p.MaxResolution != 600 || len(p.Resolutions) != 0 {
 		t.Errorf("range %d–%d, list %v", p.MinResolution, p.MaxResolution, p.Resolutions)
+	}
+}
+
+// A scanner that speaks only TLS 1.2 with RSA key exchange, as HP's
+// OfficeJet Pro 9010 does, refuses Go's usual handshake. It is asked again
+// with RSA key exchange, once; the client then remembers it, so the next
+// request is one handshake, not a refusal and another. The pin is checked
+// either way.
+func TestAScannerThatOnlySpeaksRSAKeyExchangeIsReached(t *testing.T) {
+	s := escltest.NewRSAOnly()
+	defer s.Close()
+
+	var c escl.Client
+
+	caps, err := c.Capabilities(t.Context(), escl.Scanner{URL: s.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if caps.Certificate == "" || caps.MakeAndModel != escltest.Model {
+		t.Fatalf("capabilities: %+v", caps)
+	}
+
+	if got := s.Hellos(); got != 2 {
+		t.Fatalf("%d handshakes for the first request, want 2: refused, then RSA", got)
+	}
+
+	if _, err := c.Status(t.Context(), escl.Scanner{URL: s.URL, Pin: caps.Certificate}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := s.Hellos(); got != 3 {
+		t.Fatalf("%d handshakes after the second request, want 3: remembered", got)
+	}
+
+	// Another certificate is still refused, over RSA as over anything.
+	other := strings.Repeat("0", 64)
+	if _, err := c.Status(t.Context(), escl.Scanner{URL: s.URL, Pin: other}); !isA[escl.PinChanged](err) {
+		t.Fatalf("a wrong pin over RSA: %v", err)
+	}
+}
+
+// A scanner that refuses even RSA key exchange answered: it is said so,
+// not that it can't be reached.
+func TestAScannerRefusingEveryHandshakeIsNotUnreachable(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	srv.TLS = &tls.Config{MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256}}
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS() // its certificate is RSA, so no suite can be agreed
+	defer srv.Close()
+
+	var c escl.Client
+
+	_, err := c.Capabilities(t.Context(), escl.Scanner{URL: srv.URL + "/eSCL"})
+	if !isA[escl.TLSRefused](err) || isA[escl.Unreachable](err) || !strings.Contains(err.Error(), "answered, but refused") {
+		t.Fatalf("got %T %v", err, err)
 	}
 }

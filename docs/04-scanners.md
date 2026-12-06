@@ -47,6 +47,17 @@ The choice is made once, when it is added: a scanner added over HTTPS is
 never moved to HTTP later because HTTPS stopped answering, which is what
 someone answering in its place would arrange.
 
+**Older TLS** (found 5 Dec 2026, adding an HP OfficeJet Pro 9010): some
+scanners speak only TLS 1.2 with DHE or RSA key exchange and no ECDHE. Go
+has no DHE and stopped offering RSA by default in 1.22, so the handshake
+was refused ("tls: handshake failure"). Such a scanner is asked again with
+RSA key exchange offered as well, and remembered for the rest of the run;
+every other scanner still gets the usual offer first. RSA key exchange has
+no forward secrecy, but the certificate is still pinned and the traffic
+still encrypted, where the scanner's other offer, plain HTTP, has neither.
+A scanner that refuses even that is said to have answered and refused,
+not to be unreachable.
+
 ## Status
 
 From `ScannerStatus`: ready, busy, asleep, unreachable, and the feeder
