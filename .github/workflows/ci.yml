@@ -126,6 +126,13 @@ jobs:
       - *where
       - *restore
 
+      # Tesseract, so that foundation/ocr's test makes a real searchable PDF
+      # instead of skipping; qpdf and pdftotext, so that foundation/pdf's
+      # and ocr's PDFs are read by tools other than our own. The person
+      # installs Tesseract themselves (docs/07); the program never does.
+      - name: Tesseract and PDF tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-eng qpdf poppler-utils
+
       - name: unit tests, with the race detector
         env:
           GOFLAGS: -count=1

@@ -12,10 +12,20 @@ why. Scanner never installs packages itself.
 
 ## The searchable PDF
 
-Each page through `tesseract <page> <out> -l <langs> pdf`, which makes a
-PDF with the image and an invisible text layer; the pages are joined in
-order into one PDF. Without OCR, the pages are put into a PDF directly.
-Run in the background; the page shows "Making it searchable…".
+All the pages through one run of `tesseract <list of pages> <out> -l
+<langs> --dpi <resolution> pdf`, which makes one PDF of them in order, each
+page's image with an invisible text layer: nothing has to join PDFs
+afterwards. The resolution is given because a scanner's JPEG often says
+none, and Tesseract would assume 70 dpi. Without OCR, the pages are put into
+a PDF directly, each JPEG as the scanner sent it (`foundation/pdf`). Run in
+the background; the page shows "Making it searchable…". Once the PDF is
+written, the page images are deleted: a Document scan is one PDF (Jeff, 5
+Dec 2026).
+
+The languages read by default: **English, Spanish and German**,
+`eng+spa+deu` (Jeff, 5 Dec 2026). A pack not installed is left out and the
+scan says so; Settings gives the line to install it
+(`sudo apt install tesseract-ocr-spa tesseract-ocr-deu`).
 
 ## Images
 
@@ -43,6 +53,9 @@ of its own (doc 06), used instead of the scans folder.
 
 ## Open questions
 
-1. OCR languages: English only by default, or English and Spanish?
-2. Rename a scan from the Scan page right after scanning?
-3. Keep the page images after making the PDF, or not?
+1. ~~OCR languages: English only by default, or English and Spanish?~~
+   **English, Spanish and German** (Jeff, 5 Dec 2026).
+2. Rename a scan from the Scan page right after scanning? **Later** (Jeff,
+   5 Dec 2026).
+3. ~~Keep the page images after making the PDF, or not?~~ **Not**: just the
+   PDF (Jeff, 5 Dec 2026).
