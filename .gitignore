@@ -1,8 +1,10 @@
 # The project's secrets (the release signing key's private half). Never committed.
 secrets.env
 secrets.env.tmp
-# Build output
+# Build output. `go build` run inside cmd/scanner leaves the program there,
+# named after the folder.
 bin/
 dist/
+/cmd/scanner/scanner
 # A development config and its folders
 local/
