@@ -1,0 +1,498 @@
+// Package profilebus is the profiles (docs/06-profiles.md): each one a button
+// on the Scan page, holding everything about a scan so that scanning is one
+// click.
+//
+// Two are preloaded, Document and Image, with the values Jeff chose on 5 Dec
+// 2026. They are always there: they can be changed, renamed and hidden from
+// the Scan page, but not deleted, and Reset to defaults puts one back as it
+// came (docs/06 Open questions 2, decided 5 Dec 2026). The person's own are
+// made as a copy of another, and can be deleted.
+//
+// The order of the list is the order of the buttons, and the first shown is
+// the default: there is no separate "default" mark to keep in step with the
+// order, which is what reordering already says.
+//
+// Each profile names its scanner, or none for the default scanner
+// (docs/04 Open questions 3, decided 5 Dec 2026), and may name its own
+// folder, or none for the scans folder.
+//
+// Kept in config.toml as [[profile]] tables (stores/profilefile). A
+// preloaded profile not in the file is there with its default values, so a
+// config written before profiles existed, or with none at all, still has
+// both buttons.
+package profilebus
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"unicode/utf8"
+)
+
+// Source is where the paper is. The values are what the config file holds.
+type Source string
+
+const (
+	Glass           Source = "glass"
+	Feeder          Source = "feeder"
+	FeederBothSides Source = "feeder-both-sides"
+)
+
+// Sources is every source, in the order a form lists them.
+var Sources = []Source{FeederBothSides, Feeder, Glass}
+
+// Color is how the page is seen.
+type Color string
+
+const (
+	Colour        Color = "colour"
+	Grey          Color = "grey"
+	BlackAndWhite Color = "black-and-white"
+)
+
+// Colors is every colour, in the order a form lists them.
+var Colors = []Color{Colour, Grey, BlackAndWhite}
+
+// Resolutions are those a form offers. A scanner that offers none of them
+// gets the nearest it does, and the scan says so (scanbus).
+var Resolutions = []int{100, 150, 200, 300, 400, 600, 1200}
+
+// Profile is one button.
+type Profile struct {
+	ID   string
+	Name string
+
+	// Scanner is the scanner's ID, or empty for the default scanner.
+	Scanner string
+
+	Source     Source
+	Color      Color
+	Resolution int // dots per inch
+
+	// Folder is where its scans are saved, an absolute path, or empty for
+	// the scans folder.
+	Folder string
+
+	// Hidden is a button not shown on the Scan page.
+	Hidden bool
+}
+
+// Describe is what p scans, in a sentence: "Both sides of every sheet in
+// the feeder, in grey, at 300 dpi." Under its button, and on the Profiles
+// page.
+func (p Profile) Describe() string {
+	return fmt.Sprintf("%s, in %s, at %d dpi.", SourceWords[p.Source], ColorWords[p.Color], p.Resolution)
+}
+
+// SourceWords and ColorWords are a profile's settings as a person says
+// them.
+var (
+	SourceWords = map[Source]string{
+		Glass:           "From the glass",
+		Feeder:          "Every sheet in the feeder",
+		FeederBothSides: "Both sides of every sheet in the feeder",
+	}
+	ColorWords = map[Color]string{
+		Colour:        "colour",
+		Grey:          "grey",
+		BlackAndWhite: "black and white",
+	}
+)
+
+// Preloaded reports whether p is one of the two that came with the program.
+func (p Profile) Preloaded() bool { return p.ID == DocumentID || p.ID == ImageID }
+
+// The two preloaded (docs/06, "The two preloaded"). Their output, a
+// searchable PDF for Document and JPEG for Image (Jeff, 5 Dec 2026), comes
+// with docs/07; until then both keep the pages as the scanner sends them.
+const (
+	DocumentID = "document"
+	ImageID    = "image"
+)
+
+var preloaded = []Profile{
+	{ID: DocumentID, Name: "Document", Source: FeederBothSides, Color: Grey, Resolution: 300},
+	{ID: ImageID, Name: "Image", Source: Glass, Color: Colour, Resolution: 600},
+}
+
+// Default is the preloaded profile id as it came.
+func Default(id string) (Profile, bool) {
+	i := slices.IndexFunc(preloaded, func(p Profile) bool { return p.ID == id })
+	if i < 0 {
+		return Profile{}, false
+	}
+
+	return preloaded[i], true
+}
+
+// Storer keeps the profiles.
+type Storer interface {
+	Load() ([]Profile, error)
+	Save([]Profile) error
+}
+
+// Config is what the profiles need.
+type Config struct {
+	Store Storer
+
+	// Home is the home folder, for a folder written "~/Scans". Empty is
+	// the user's own.
+	Home string
+}
+
+// Invalid is a change refused, with the field it is about and a sentence
+// that says what to do.
+type Invalid struct {
+	Field    string
+	Sentence string
+}
+
+func (e Invalid) Error() string { return e.Sentence }
+
+// ErrNotFound is a profile ID that names none.
+var ErrNotFound = errors.New("there is no such profile")
+
+// Business is the rules.
+type Business struct {
+	cfg Config
+
+	// mu makes each change one read and one write: two pages saving at
+	// once must not each read the old list.
+	mu sync.Mutex
+}
+
+// New makes one.
+func New(cfg Config) *Business {
+	return &Business{cfg: cfg}
+}
+
+// Profiles is every profile, in the order of the buttons.
+func (b *Business) Profiles() ([]Profile, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.load()
+}
+
+// Shown is the profiles on the Scan page, the default first.
+func (b *Business) Shown() ([]Profile, error) {
+	list, err := b.Profiles()
+
+	return slices.DeleteFunc(list, func(p Profile) bool { return p.Hidden }), err
+}
+
+// Profile is the profile id.
+func (b *Business) Profile(id string) (Profile, error) {
+	list, err := b.Profiles()
+	if err != nil {
+		return Profile{}, err
+	}
+
+	i := slices.IndexFunc(list, func(p Profile) bool { return p.ID == id })
+	if i < 0 {
+		return Profile{}, ErrNotFound
+	}
+
+	return list[i], nil
+}
+
+// load is the stored list, with each preloaded profile it lacks added where
+// it came: Document first and Image second in a list that has neither.
+func (b *Business) load() ([]Profile, error) {
+	list, err := b.cfg.Store.Load()
+	if err != nil {
+		return nil, err
+	}
+
+	for i, p := range preloaded {
+		if !slices.ContainsFunc(list, func(q Profile) bool { return q.ID == p.ID }) {
+			list = slices.Insert(list, min(i, len(list)), p)
+		}
+	}
+
+	return list, nil
+}
+
+// change is one read, an edit, and one write.
+func (b *Business) change(edit func(list []Profile) ([]Profile, error)) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	list, err := b.load()
+	if err != nil {
+		return err
+	}
+
+	list, err = edit(list)
+	if err != nil {
+		return err
+	}
+
+	return b.cfg.Store.Save(list)
+}
+
+// at is the index of id in list, or ErrNotFound.
+func at(list []Profile, id string) (int, error) {
+	i := slices.IndexFunc(list, func(p Profile) bool { return p.ID == id })
+	if i < 0 {
+		return 0, ErrNotFound
+	}
+
+	return i, nil
+}
+
+// Save changes a profile's settings. The ID says which; Hidden is kept as
+// it was (Hide and Show change it).
+func (b *Business) Save(p Profile) (Profile, error) {
+	err := b.change(func(list []Profile) ([]Profile, error) {
+		i, err := at(list, p.ID)
+		if err != nil {
+			return nil, err
+		}
+
+		p.Hidden = list[i].Hidden
+
+		if p, err = b.valid(p, list); err != nil {
+			return nil, err
+		}
+
+		list[i] = p
+
+		return list, nil
+	})
+
+	return p, err
+}
+
+// Copy makes a new profile from another: "Copy of Document", just after
+// it, with its settings, shown.
+func (b *Business) Copy(id string) (Profile, error) {
+	var made Profile
+
+	err := b.change(func(list []Profile) ([]Profile, error) {
+		i, err := at(list, id)
+		if err != nil {
+			return nil, err
+		}
+
+		made = list[i]
+		made.ID = strings.ToLower(rand.Text()[:8])
+		made.Hidden = false
+		made.Name = freeName(list, "Copy of "+list[i].Name)
+
+		return slices.Insert(list, i+1, made), nil
+	})
+
+	return made, err
+}
+
+// freeName is name, or name with " 2", " 3" on, the first no profile has.
+func freeName(list []Profile, name string) string {
+	try := name
+	for n := 2; taken(list, try, ""); n++ {
+		try = fmt.Sprintf("%s %d", name, n)
+	}
+
+	return try
+}
+
+// taken reports whether a profile other than except is called name, as a
+// person reads names: "document" is Document.
+func taken(list []Profile, name, except string) bool {
+	return slices.ContainsFunc(list, func(p Profile) bool {
+		return p.ID != except && strings.EqualFold(strings.TrimSpace(p.Name), strings.TrimSpace(name))
+	})
+}
+
+// Delete removes one of the person's own profiles. A preloaded one can be
+// hidden instead.
+func (b *Business) Delete(id string) error {
+	return b.change(func(list []Profile) ([]Profile, error) {
+		i, err := at(list, id)
+		if err != nil {
+			return nil, err
+		}
+
+		if list[i].Preloaded() {
+			return nil, Invalid{Sentence: list[i].Name + " came with Scanner and can't be deleted. Hide it to take it off the Scan page."}
+		}
+
+		if len(shown(slices.Delete(slices.Clone(list), i, i+1))) == 0 {
+			return nil, Invalid{Sentence: "This is the only button on the Scan page. Show another before deleting it."}
+		}
+
+		return slices.Delete(list, i, i+1), nil
+	})
+}
+
+// Reset puts a preloaded profile back as it came, in its place in the list,
+// and shown.
+func (b *Business) Reset(id string) error {
+	def, ok := Default(id)
+	if !ok {
+		return Invalid{Sentence: "Only Document and Image have defaults to go back to."}
+	}
+
+	return b.change(func(list []Profile) ([]Profile, error) {
+		i, err := at(list, id)
+		if err != nil {
+			return nil, err
+		}
+
+		// Its own name back, unless one of the person's profiles has taken
+		// it meanwhile: then it keeps the name it has.
+		if taken(list, def.Name, id) {
+			def.Name = list[i].Name
+		}
+
+		list[i] = def
+
+		return list, nil
+	})
+}
+
+// Hide takes a profile off the Scan page. The last one shown stays.
+func (b *Business) Hide(id string) error {
+	return b.change(func(list []Profile) ([]Profile, error) {
+		i, err := at(list, id)
+		if err != nil {
+			return nil, err
+		}
+
+		list[i].Hidden = true
+		if len(shown(list)) == 0 {
+			return nil, Invalid{Sentence: "This is the only button on the Scan page. Show another before hiding it."}
+		}
+
+		return list, nil
+	})
+}
+
+// Show puts a hidden profile back on the Scan page.
+func (b *Business) Show(id string) error {
+	return b.change(func(list []Profile) ([]Profile, error) {
+		i, err := at(list, id)
+		if err != nil {
+			return nil, err
+		}
+
+		list[i].Hidden = false
+
+		return list, nil
+	})
+}
+
+// Move moves a profile one place up (by -1) or down (by 1). The first
+// shown is the default.
+func (b *Business) Move(id string, by int) error {
+	return b.change(func(list []Profile) ([]Profile, error) {
+		i, err := at(list, id)
+		if err != nil {
+			return nil, err
+		}
+
+		j := i + by
+		if by != -1 && by != 1 || j < 0 || j >= len(list) {
+			return list, nil // already first, or last: nothing to do
+		}
+
+		list[i], list[j] = list[j], list[i]
+
+		return list, nil
+	})
+}
+
+// ForgetScanner sends the profiles that named a removed scanner to the
+// default one, so that no button names a scanner that isn't there.
+func (b *Business) ForgetScanner(scannerID string) error {
+	return b.change(func(list []Profile) ([]Profile, error) {
+		for i := range list {
+			if list[i].Scanner == scannerID {
+				list[i].Scanner = ""
+			}
+		}
+
+		return list, nil
+	})
+}
+
+func shown(list []Profile) []Profile {
+	return slices.DeleteFunc(slices.Clone(list), func(p Profile) bool { return p.Hidden })
+}
+
+// maxName is the longest name a button holds without wrapping badly; and a
+// file name carries it.
+const maxName = 40
+
+// valid checks a profile's settings, and tidies what a person typed: the
+// name's spaces, a folder written "~/Scans".
+func (b *Business) valid(p Profile, list []Profile) (Profile, error) {
+	p.Name = strings.Join(strings.Fields(p.Name), " ")
+
+	switch {
+	case p.Name == "":
+		return p, Invalid{"name", "Give the profile a name: it is what its button says."}
+	case utf8.RuneCountInString(p.Name) > maxName:
+		return p, Invalid{"name", fmt.Sprintf("Make the name shorter: %d letters at most.", maxName)}
+	case strings.ContainsAny(p.Name, `/\`):
+		return p, Invalid{"name", "Leave / and \\ out of the name: it is part of each file's name."}
+	case taken(list, p.Name, p.ID):
+		return p, Invalid{"name", "Another profile is called " + p.Name + ". Choose another name."}
+	}
+
+	if !slices.Contains(Sources, p.Source) {
+		return p, Invalid{"source", "Choose where the paper goes: the glass or the feeder."}
+	}
+
+	if !slices.Contains(Colors, p.Color) {
+		return p, Invalid{"color", "Choose colour, grey, or black and white."}
+	}
+
+	if p.Resolution < 50 || p.Resolution > 2400 {
+		return p, Invalid{"resolution", "Choose a resolution between 50 and 2400 dpi; 300 is usual for documents."}
+	}
+
+	folder, err := b.folder(p.Folder)
+	if err != nil {
+		return p, err
+	}
+
+	p.Folder = folder
+
+	return p, nil
+}
+
+// folder is a folder as a person typed it, made absolute: "~/Scans" is in
+// the home folder. A relative one is refused: relative to what would be a
+// guess.
+func (b *Business) folder(typed string) (string, error) {
+	typed = strings.TrimSpace(typed)
+	if typed == "" {
+		return "", nil
+	}
+
+	if rest, ok := strings.CutPrefix(typed, "~"); ok && (rest == "" || rest[0] == '/') {
+		home := b.cfg.Home
+		if home == "" {
+			h, err := os.UserHomeDir()
+			if err != nil {
+				return "", Invalid{"folder", "Scanner can't tell where your home folder is. Write the folder's whole path, starting with /."}
+			}
+
+			home = h
+		}
+
+		typed = home + rest
+	}
+
+	if !filepath.IsAbs(typed) {
+		return "", Invalid{"folder", "Write the folder's whole path, starting with / or ~/, or leave it empty for the scans folder."}
+	}
+
+	return filepath.Clean(typed), nil
+}

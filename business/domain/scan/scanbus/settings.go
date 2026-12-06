@@ -5,49 +5,15 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jroedel/scanner/business/domain/profile/profilebus"
 	"github.com/jroedel/scanner/foundation/escl"
 )
 
-// Source is where the paper is, as a person says it.
-type Source string
-
-const (
-	Glass           Source = "glass"
-	Feeder          Source = "feeder"
-	FeederBothSides Source = "feeder, both sides"
-)
-
-// Color is how the page is seen.
-type Color string
-
-const (
-	Colour        Color = "colour"
-	Grey          Color = "grey"
-	BlackAndWhite Color = "black and white"
-)
-
-// Preset is what one button scans: a profile, until profiles are their own
-// (docs/06-profiles.md; business/domain/profile arrives with milestone 4).
-type Preset struct {
-	Name       string // the button, and the file's name: "Document"
-	Source     Source
-	Color      Color
-	Resolution int // dots per inch
-}
-
-// The two preloaded (docs/06, "The two preloaded", Jeff 5 Dec 2026). Their
-// output, PDF with OCR for Document and PNG for Image, arrives with
-// docs/07; until then both keep the pages as the scanner sends them.
-var (
-	Document = Preset{Name: "Document", Source: FeederBothSides, Color: Grey, Resolution: 300}
-	Image    = Preset{Name: "Image", Source: Glass, Color: Colour, Resolution: 600}
-)
-
-// colorModes is eSCL's word for each colour, the one asked for first.
-var colorModes = map[Color][]string{
-	Colour:        {"RGB24"},
-	Grey:          {"Grayscale8"},
-	BlackAndWhite: {"BlackAndWhite1"},
+// colorModes is eSCL's word for each colour.
+var colorModes = map[profilebus.Color]string{
+	profilebus.Colour:        "RGB24",
+	profilebus.Grey:          "Grayscale8",
+	profilebus.BlackAndWhite: "BlackAndWhite1",
 }
 
 // formats are the page formats asked for, in order: JPEG, which every
@@ -56,42 +22,43 @@ var colorModes = map[Color][]string{
 // arrive.
 var formats = []string{"image/jpeg", "image/png"}
 
-// choose turns a preset into a job's settings, from what the scanner offers:
-// only what it offers is sent, and where that differs from the preset, a
+// choose turns a profile into a job's settings, from what the scanner
+// offers: only what it offers is sent, and where that differs from the
+// profile, a
 // note says so (docs/05, "Only what the scanner's capabilities offer is
 // sent; a profile asking for more uses the nearest offered and says so").
-func choose(caps escl.Capabilities, p Preset) (escl.Settings, []string, error) {
+func choose(caps escl.Capabilities, p profilebus.Profile) (escl.Settings, []string, error) {
 	var notes []string
 
 	set := escl.Settings{Intent: "Document"}
-	if p.Color == Colour && p.Source == Glass {
+	if p.Color == profilebus.Colour && p.Source == profilebus.Glass {
 		set.Intent = "Photo"
 	}
 
 	var src *escl.Source
 
 	switch p.Source {
-	case Glass:
+	case profilebus.Glass:
 		src, set.Source = caps.Platen, escl.Platen
 		if src == nil {
 			return set, nil, Invalid{"This scanner has no glass. Put the pages in its feeder, and use a profile that scans from the feeder."}
 		}
 
-	case Feeder, FeederBothSides:
+	case profilebus.Feeder, profilebus.FeederBothSides:
 		set.Source = escl.Feeder
 
 		switch {
-		case p.Source == FeederBothSides && caps.ADFDuplex != nil:
+		case p.Source == profilebus.FeederBothSides && caps.ADFDuplex != nil:
 			src, set.Duplex = caps.ADFDuplex, true
 		case caps.ADFSimplex != nil:
 			src = caps.ADFSimplex
-			if p.Source == FeederBothSides {
+			if p.Source == profilebus.FeederBothSides {
 				notes = append(notes, "This scanner's feeder scans one side only, so only the front of each page was scanned.")
 			}
 		case caps.ADFDuplex != nil:
 			src, set.Duplex = caps.ADFDuplex, true
 		default:
-			return set, nil, Invalid{"This scanner has no feeder. Put the page on its glass, and use Image."}
+			return set, nil, Invalid{"This scanner has no feeder. Put the page on its glass, and use a profile that scans from the glass."}
 		}
 
 	default:
@@ -105,10 +72,8 @@ func choose(caps escl.Capabilities, p Preset) (escl.Settings, []string, error) {
 
 	// Colour: the one asked for, or the nearest that keeps the most.
 	mode := ""
-	for _, want := range colorModes[p.Color] {
-		if slices.Contains(src.ColorModes, want) {
-			mode = want
-		}
+	if want := colorModes[p.Color]; slices.Contains(src.ColorModes, want) {
+		mode = want
 	}
 
 	if mode == "" {
@@ -124,7 +89,7 @@ func choose(caps escl.Capabilities, p Preset) (escl.Settings, []string, error) {
 		}
 
 		if mode != "" {
-			notes = append(notes, "This scanner can't scan in "+string(p.Color)+", so it scanned in "+describeMode(mode)+".")
+			notes = append(notes, "This scanner can't scan in "+describeMode(colorModes[p.Color])+", so it scanned in "+describeMode(mode)+".")
 		}
 	}
 

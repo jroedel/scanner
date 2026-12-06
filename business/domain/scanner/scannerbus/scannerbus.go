@@ -108,6 +108,12 @@ type Config struct {
 	ESCL   Asker
 	Log    *slog.Logger
 	Now    func() time.Time // nil is time.Now; the tests move it by hand
+
+	// OnRemove is told the ID of a scanner removed, once it is: the
+	// profiles that named it go to the default scanner (profilebus,
+	// ForgetScanner), so that no button names a scanner that isn't there.
+	// Nil tells nobody.
+	OnRemove func(id string) error
 }
 
 // Invalid is a request refused, with the field it is about and a sentence
@@ -448,9 +454,19 @@ func (b *Business) SetDefault(id string) error {
 // Remove forgets an added scanner. If it was the default, the first of the
 // others becomes the default.
 func (b *Business) Remove(id string) error {
-	return b.change(id, func(list []Scanner, i int) ([]Scanner, error) {
+	err := b.change(id, func(list []Scanner, i int) ([]Scanner, error) {
 		return withDefault(slices.Delete(list, i, i+1)), nil
 	})
+
+	if err == nil && b.cfg.OnRemove != nil {
+		// The scanner is gone whatever this says; a profile still naming
+		// it scans on the default instead and says so (scanbus).
+		if ferr := b.cfg.OnRemove(id); ferr != nil {
+			b.cfg.Log.Warn("couldn't move the removed scanner's profiles to the default", "err", ferr)
+		}
+	}
+
+	return err
 }
 
 // Trust accepts the certificate an added scanner presents now, after a

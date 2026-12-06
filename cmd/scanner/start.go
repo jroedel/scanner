@@ -24,6 +24,8 @@ import (
 	"github.com/jroedel/scanner/app/sdk/muxer"
 	"github.com/jroedel/scanner/app/sdk/page"
 	"github.com/jroedel/scanner/app/sdk/presence"
+	"github.com/jroedel/scanner/business/domain/profile/profilebus"
+	"github.com/jroedel/scanner/business/domain/profile/stores/profilefile"
 	"github.com/jroedel/scanner/business/domain/scan/scanbus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/business/domain/scanner/stores/scannerfile"
@@ -149,13 +151,18 @@ func start(opt options, stdout, stderr io.Writer) (*relaunch, error) {
 	// The scanners: kept in the config file, found on the network by mDNS,
 	// asked over eSCL. The eSCL client dials .local names through mDNS too,
 	// which a pure-Go build can't otherwise resolve (foundation/mdns).
+	// The profiles, the Scan page's buttons, kept in the same config file
+	// (docs/06).
+	profiles := profilebus.New(profilebus.Config{Store: profilefile.New(cfg.file)})
+
 	finder := &mdns.Resolver{}
 	esclClient := &escl.Client{Dial: finder.Dialer(nil)}
 	scanners := scannerbus.New(scannerbus.Config{
-		Store:  scannerfile.New(cfg.file),
-		Finder: finder,
-		ESCL:   esclClient,
-		Log:    log,
+		Store:    scannerfile.New(cfg.file),
+		Finder:   finder,
+		ESCL:     esclClient,
+		Log:      log,
+		OnRemove: profiles.ForgetScanner,
 	})
 
 	// Scanning, into the scans folder. A scan holds the program open: no
@@ -216,6 +223,7 @@ func start(opt options, stdout, stderr io.Writer) (*relaunch, error) {
 		Context:    ctx,
 		Scanners:   scanners,
 		Scans:      scans,
+		Profiles:   profiles,
 		Desktop:    desktop.Desktop{},
 	})
 	if err != nil {

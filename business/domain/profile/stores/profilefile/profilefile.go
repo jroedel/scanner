@@ -1,0 +1,90 @@
+// Package profilefile keeps the profiles in config.toml, as [[profile]]
+// tables, through foundation/configfile, which keeps every other key in the
+// file as it was.
+//
+//	[[profile]]
+//	id         = "document"
+//	name       = "Document"
+//	scanner    = ""                    # a scanner's id; empty: the default scanner
+//	source     = "feeder-both-sides"   # glass, feeder, feeder-both-sides
+//	color      = "grey"                # colour, grey, black-and-white
+//	resolution = 300
+//	folder     = ""                    # empty: the scans folder
+//	hidden     = false
+//
+// Written by the program; config.example.toml documents it.
+package profilefile
+
+import (
+	"github.com/jroedel/scanner/business/domain/profile/profilebus"
+	"github.com/jroedel/scanner/foundation/configfile"
+)
+
+// key is the config's top-level key this store owns.
+const key = "profile"
+
+// File is the store.
+type File struct{ path string }
+
+// New is the store for the config at path.
+func New(path string) *File { return &File{path: path} }
+
+type row struct {
+	ID         string `toml:"id"`
+	Name       string `toml:"name"`
+	Scanner    string `toml:"scanner,omitempty"`
+	Source     string `toml:"source"`
+	Color      string `toml:"color"`
+	Resolution int    `toml:"resolution"`
+	Folder     string `toml:"folder,omitempty"`
+	Hidden     bool   `toml:"hidden,omitempty"`
+}
+
+// Load reads the profiles; none when the file or the key isn't there.
+func (f *File) Load() ([]profilebus.Profile, error) {
+	var t struct {
+		Profile []row `toml:"profile"`
+	}
+
+	if err := configfile.Read(f.path, &t); err != nil {
+		return nil, err
+	}
+
+	out := make([]profilebus.Profile, 0, len(t.Profile))
+	for _, r := range t.Profile {
+		if r.ID == "" || r.Name == "" {
+			continue // a table edited by hand into something unusable
+		}
+
+		out = append(out, profilebus.Profile{
+			ID: r.ID, Name: r.Name, Scanner: r.Scanner,
+			Source: profilebus.Source(r.Source), Color: profilebus.Color(r.Color), Resolution: r.Resolution,
+			Folder: r.Folder, Hidden: r.Hidden,
+		})
+	}
+
+	return out, nil
+}
+
+// Save writes the profiles, replacing the [[profile]] tables and nothing
+// else.
+func (f *File) Save(list []profilebus.Profile) error {
+	rows := make([]row, 0, len(list))
+	for _, p := range list {
+		rows = append(rows, row{
+			ID: p.ID, Name: p.Name, Scanner: p.Scanner,
+			Source: string(p.Source), Color: string(p.Color), Resolution: p.Resolution,
+			Folder: p.Folder, Hidden: p.Hidden,
+		})
+	}
+
+	return configfile.Update(f.path, func(m map[string]any) error {
+		if len(rows) == 0 {
+			delete(m, key)
+		} else {
+			m[key] = rows
+		}
+
+		return nil
+	})
+}

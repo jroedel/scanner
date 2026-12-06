@@ -64,4 +64,7 @@ count as someone using the program (doc 03, "When it closes").
 1. ~~HTTPS first when a scanner offers both?~~ **Yes, HTTP only as the
    fallback** (Jeff, 5 Dec 2026); see "Its certificate".
 2. Remove a scanner that hasn't been seen for months, or keep it?
-3. One default scanner, or a scanner per profile (doc 06)?
+3. ~~One default scanner, or a scanner per profile (doc 06)?~~ **Per
+   profile**: each names one, or none for the default scanner (Jeff, 5 Dec
+   2026). Removing a scanner sends the profiles that named it to the
+   default.

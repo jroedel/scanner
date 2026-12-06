@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jroedel/scanner/business/domain/profile/profilebus"
 	"github.com/jroedel/scanner/business/domain/scan/scanbus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/foundation/escl"
@@ -21,6 +22,18 @@ import (
 
 // Every test scans from escltest, the fake scanner on loopback, and never
 // from a real one (CLAUDE.md, section 6).
+
+// The two preloaded profiles, as they came: on the default scanner.
+var (
+	document, _ = profilebus.Default(profilebus.DocumentID)
+	image, _    = profilebus.Default(profilebus.ImageID)
+)
+
+// on is p on the scanner id.
+func on(p profilebus.Profile, id string) profilebus.Profile {
+	p.Scanner = id
+	return p
+}
 
 // at is the minute every test scans in, so that file names are known.
 var at = time.Date(2026, 12, 5, 14, 32, 0, 0, time.Local)
@@ -192,12 +205,12 @@ func invalid(t *testing.T, err error, want string) {
 func TestImageScansOnePageFromTheGlass(t *testing.T) {
 	h := setup(t, nil)
 
-	started, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	started, err := h.bus.Start(t.Context(), image)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if started.State != scanbus.Scanning || started.Scanner != "Office" || started.Preset != "Image" {
+	if started.State != scanbus.Scanning || started.Scanner != "Office" || started.Profile != "Image" {
 		t.Fatalf("started: %+v", started)
 	}
 
@@ -233,7 +246,7 @@ func TestDocumentScansBothSidesOfEverySheetInOrder(t *testing.T) {
 	h := setup(t, nil)
 	h.fake.LoadFeeder(2)
 
-	started, err := h.bus.Start(t.Context(), "office", scanbus.Document)
+	started, err := h.bus.Start(t.Context(), on(document, "office"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +294,7 @@ func TestAOneSidedFeederScansTheFrontsAndSaysSo(t *testing.T) {
 	h.fake.SimplexOnly()
 	h.fake.LoadFeeder(2)
 
-	started, err := h.bus.Start(t.Context(), "", scanbus.Document)
+	started, err := h.bus.Start(t.Context(), document)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +313,7 @@ func TestAnEmptyFeederIsSaidBeforeAnyJob(t *testing.T) {
 	h := setup(t, nil)
 	h.fake.LoadFeeder(0)
 
-	_, err := h.bus.Start(t.Context(), "", scanbus.Document)
+	_, err := h.bus.Start(t.Context(), document)
 	invalid(t, err, "The feeder is empty. Put the pages in Office's feeder, then press Document again.")
 
 	if slices.Contains(h.fake.Requests(), "POST /eSCL/ScanJobs") {
@@ -322,7 +335,7 @@ func TestAScannerAsleepIsAskedAgainUntilItWakes(t *testing.T) {
 
 	r.refusals.Store(2)
 
-	started, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	started, err := h.bus.Start(t.Context(), image)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +355,7 @@ func TestAScannerThatStaysBusyIsSaidToBe(t *testing.T) {
 
 	r.refusals.Store(100)
 
-	_, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	_, err := h.bus.Start(t.Context(), image)
 	invalid(t, err, "Office is busy: someone may be using it at its panel. Press Image again when it's free.")
 
 	if got := r.tries.Load(); got != 3 {
@@ -360,7 +373,7 @@ func TestAJamKeepsThePagesThatCameAndSaysWhere(t *testing.T) {
 	h.fake.LoadFeeder(5)
 	h.fake.JamAfter(2)
 
-	started, err := h.bus.Start(t.Context(), "", scanbus.Document)
+	started, err := h.bus.Start(t.Context(), document)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +406,7 @@ func TestCancelKeepsNothingAndStopsTheScanner(t *testing.T) {
 	h := setup(t, func(e scanbus.ESCL) scanbus.ESCL { g = gated{ESCL: e, gate: make(chan struct{})}; return g })
 	h.fake.LoadFeeder(3)
 
-	started, err := h.bus.Start(t.Context(), "", scanbus.Document)
+	started, err := h.bus.Start(t.Context(), document)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,19 +450,19 @@ func TestOneScanAtATimeOnAScanner(t *testing.T) {
 	h := setup(t, func(e scanbus.ESCL) scanbus.ESCL { g = gated{ESCL: e, gate: make(chan struct{})}; return g })
 	h.fake.LoadFeeder(1)
 
-	first, err := h.bus.Start(t.Context(), "", scanbus.Document)
+	first, err := h.bus.Start(t.Context(), document)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = h.bus.Start(t.Context(), "", scanbus.Image)
+	_, err = h.bus.Start(t.Context(), image)
 	invalid(t, err, "Office is already scanning (Document). Wait for it to finish, or cancel it.")
 
 	h.bus.Cancel(first.ID)
 	h.wait(t, first.ID)
 
 	// Over, the scanner is free again.
-	second, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	second, err := h.bus.Start(t.Context(), image)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +478,7 @@ func TestASecondScanInTheSameMinuteDoesNotReplaceTheFirst(t *testing.T) {
 
 	var got []string
 	for range 3 {
-		started, err := h.bus.Start(t.Context(), "", scanbus.Image)
+		started, err := h.bus.Start(t.Context(), image)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -494,7 +507,7 @@ func TestAFileAlreadyThereIsNotWrittenOver(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	started, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	started, err := h.bus.Start(t.Context(), image)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +528,7 @@ func TestAScannerThatMovedIsLookedForByItsUUID(t *testing.T) {
 	h.list.list[0].URL = "http://127.0.0.1:1/eSCL" // where it was: nothing answers
 	h.list.located = &moved
 
-	started, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	started, err := h.bus.Start(t.Context(), image)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +542,7 @@ func TestAScannerNowhereIsSaidToBeUnreachable(t *testing.T) {
 	h := setup(t, nil)
 	h.list.list[0].URL = "http://127.0.0.1:1/eSCL"
 
-	_, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	_, err := h.bus.Start(t.Context(), image)
 	invalid(t, err, "Office can't be reached. Check that it is on and on the network, then press Image again.")
 }
 
@@ -537,11 +550,11 @@ func TestNoScannerAddedSaysWhereToAddOne(t *testing.T) {
 	h := setup(t, nil)
 	h.list.list = nil
 
-	_, err := h.bus.Start(t.Context(), "", scanbus.Image)
+	_, err := h.bus.Start(t.Context(), image)
 	invalid(t, err, "No scanner is added yet. Add one in Scanners")
 
-	_, err = h.bus.Start(t.Context(), "office", scanbus.Image)
-	invalid(t, err, "That scanner isn't added any more.")
+	_, err = h.bus.Start(t.Context(), on(image, "office"))
+	invalid(t, err, "The scanner this profile uses isn't added any more.")
 }
 
 func TestAnUnknownScanIsNotFound(t *testing.T) {
@@ -553,5 +566,41 @@ func TestAnUnknownScanIsNotFound(t *testing.T) {
 
 	if err := h.bus.Cancel("nope"); !errors.Is(err, scanbus.ErrNotFound) {
 		t.Fatalf("Cancel: %v", err)
+	}
+}
+
+// A profile that names a folder scans into it, and one that names a scanner
+// scans on it rather than on the default.
+func TestAProfileChoosesItsScannerAndItsFolder(t *testing.T) {
+	h := setup(t, nil)
+
+	other := escltest.New()
+	t.Cleanup(other.Close)
+
+	h.list.list = append(h.list.list, scannerbus.Scanner{ID: "flatbed", Name: "Flatbed", UUID: escltest.UUID, URL: other.URL})
+
+	p := on(image, "flatbed")
+	p.Folder = filepath.Join(t.TempDir(), "Pictures", "Scans")
+
+	started, err := h.bus.Start(t.Context(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := h.wait(t, started.ID)
+	if s.State != scanbus.Done || s.Scanner != "Flatbed" || s.Folder != p.Folder {
+		t.Fatalf("over: %+v", s)
+	}
+
+	if len(s.Files) != 1 || filepath.Dir(s.Files[0]) != p.Folder {
+		t.Fatalf("files %q, want them in %s", s.Files, p.Folder)
+	}
+
+	if len(other.Settings()) != 1 || len(h.fake.Settings()) != 0 {
+		t.Fatal("the scan went to the default scanner, not the one the profile names")
+	}
+
+	if got := h.files(t); len(got) != 0 {
+		t.Fatalf("the scans folder got %q", got)
 	}
 }

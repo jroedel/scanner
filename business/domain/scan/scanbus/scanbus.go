@@ -2,6 +2,10 @@
 // scanner and a preset, pages coming in one by one, and the files they make
 // in the scans folder.
 //
+// A scan is a profile (business/domain/profile) applied to the scanner it
+// names, or to the default scanner, into the folder it names, or the scans
+// folder.
+//
 // A scan is started by Start and runs in the background, so that the page
 // can show its pages arriving and offer Cancel; Scan says where it is.
 // Pages are written to temporary files beside their final names and given
@@ -13,7 +17,7 @@
 // close for being idle, and doesn't restart into an update, until the scan
 // is over (docs/03, docs/08 step 3).
 //
-// Names (docs/07, "Folders and names"): the date and time and the preset,
+// Names (docs/07, "Folders and names"): the date and time and the profile,
 // "2026-12-05 14.32 Document.jpg", or with "-1", "-2" for several pages;
 // never over an existing file, a second scan in the same minute getting
 // " (2)".
@@ -36,6 +40,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jroedel/scanner/business/domain/profile/profilebus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/foundation/escl"
 )
@@ -61,8 +66,9 @@ type Config struct {
 	Scanners Scanners
 	ESCL     ESCL
 
-	// Folder is where scans are saved: ~/Documents/Scans, or a
-	// development config's own (cmd/scanner).
+	// Folder is where scans are saved when their profile names no folder of
+	// its own: ~/Documents/Scans, or a development config's own
+	// (cmd/scanner).
 	Folder string
 
 	// Hold keeps the program open while a scan runs, and returns what lets
@@ -100,8 +106,9 @@ const (
 // Scan is one scan, as the page shows it.
 type Scan struct {
 	ID      string
-	Preset  string // "Document"
+	Profile string // its name: "Document"
 	Scanner string // the scanner's name
+	Folder  string // where its files go
 
 	State   State
 	Pages   int      // received so far
@@ -156,13 +163,13 @@ func New(cfg Config) *Business {
 // rather than the page being cut off with no answer at all.
 const startWithin = 20 * time.Second
 
-// Start begins a scan with preset on the scanner scannerID, or on the
-// default scanner when scannerID is empty. It returns once the scanner has
+// Start begins a scan with profile p, on the scanner it names, or on the
+// default scanner when it names none. It returns once the scanner has
 // accepted the job, or with why it didn't; the pages then come in the
 // background. ctx is the program's own, not the request's: a scan outlives
 // the page that started it.
-func (b *Business) Start(ctx context.Context, scannerID string, p Preset) (Scan, error) {
-	s, err := b.scanner(scannerID)
+func (b *Business) Start(ctx context.Context, p profilebus.Profile) (Scan, error) {
+	s, err := b.scanner(p.Scanner)
 	if err != nil {
 		return Scan{}, err
 	}
@@ -173,7 +180,7 @@ func (b *Business) Start(ctx context.Context, scannerID string, p Preset) (Scan,
 		// the scanner to accept its job; there is no scan to name yet.
 		what := ""
 		if r, ok := b.scans[other]; ok {
-			what = " (" + r.scan.Preset + ")"
+			what = " (" + r.scan.Profile + ")"
 		}
 
 		b.mu.Unlock()
@@ -207,7 +214,7 @@ func (b *Business) Start(ctx context.Context, scannerID string, p Preset) (Scan,
 	runCtx, cancel := context.WithCancel(ctx)
 	r := &running{
 		scan: Scan{
-			ID: strings.ToLower(rand.Text()[:10]), Preset: p.Name, Scanner: s.Name,
+			ID: strings.ToLower(rand.Text()[:10]), Profile: p.Name, Scanner: s.Name, Folder: cmp.Or(p.Folder, b.cfg.Folder),
 			State: Scanning, Notes: notes, Started: b.cfg.Now(),
 		},
 		cancel: cancel,
@@ -221,7 +228,7 @@ func (b *Business) Start(ctx context.Context, scannerID string, p Preset) (Scan,
 	snapshot := r.scan
 	b.mu.Unlock()
 
-	b.cfg.Log.Info("scanning", "scan", r.scan.ID, "preset", p.Name, "scanner", s.Name,
+	b.cfg.Log.Info("scanning", "scan", r.scan.ID, "profile", p.ID, "scanner", s.Name,
 		"source", set.Source, "duplex", set.Duplex, "mode", set.ColorMode, "dpi", set.Resolution)
 
 	go func() {
@@ -239,7 +246,7 @@ func (b *Business) scanner(id string) (scannerbus.Scanner, error) {
 	if id != "" {
 		s, err := b.cfg.Scanners.Scanner(id)
 		if errors.Is(err, scannerbus.ErrNotFound) {
-			return s, Invalid{"That scanner isn't added any more. Choose another in Scanners."}
+			return s, Invalid{"The scanner this profile uses isn't added any more. Choose another for it in Profiles."}
 		}
 
 		return s, err
@@ -259,7 +266,7 @@ func (b *Business) scanner(id string) (scannerbus.Scanner, error) {
 
 // begin asks the scanner what it offers, checks its feeder, and starts the
 // job: everything a person waits for before the first page.
-func (b *Business) begin(ctx context.Context, s scannerbus.Scanner, p Preset) (scannerbus.Scanner, escl.Settings, []string, escl.Job, error) {
+func (b *Business) begin(ctx context.Context, s scannerbus.Scanner, p profilebus.Profile) (scannerbus.Scanner, escl.Settings, []string, escl.Job, error) {
 	caps, err := b.cfg.ESCL.Capabilities(ctx, s.ESCL())
 
 	// Not where it was: look for it on the network by its UUID, once
@@ -320,7 +327,9 @@ func (b *Business) begin(ctx context.Context, s scannerbus.Scanner, p Preset) (s
 
 // collect takes the job's pages until there are no more, the scan is
 // cancelled, or something goes wrong, then names the files.
-func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p Preset) {
+func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p profilebus.Profile) {
+	folder := r.scan.Folder
+
 	var parts []part
 
 	defer func() {
@@ -332,14 +341,14 @@ func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p Pres
 		}
 	}()
 
-	if err := os.MkdirAll(b.cfg.Folder, 0o755); err != nil {
-		b.finish(r, Failed, nil, "Scanner couldn't make the scans folder "+b.cfg.Folder+": "+err.Error()+".")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		b.finish(r, Failed, nil, "Scanner couldn't make the folder "+folder+": "+err.Error()+".")
 		b.cancelJob(job)
 		return
 	}
 
 	for {
-		pt, err := b.page(ctx, job)
+		pt, err := b.page(ctx, folder, job)
 
 		switch {
 		case err == nil:
@@ -353,9 +362,9 @@ func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p Pres
 				return
 			}
 
-			files, err := b.name(parts, p)
+			files, err := b.name(folder, parts, p)
 			if err != nil {
-				b.finish(r, Failed, nil, "Scanner couldn't save the pages in "+b.cfg.Folder+": "+err.Error()+".")
+				b.finish(r, Failed, nil, "Scanner couldn't save the pages in "+folder+": "+err.Error()+".")
 				return
 			}
 
@@ -376,7 +385,7 @@ func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p Pres
 
 			var files []string
 			if len(parts) > 0 {
-				if named, nerr := b.name(parts, p); nerr == nil {
+				if named, nerr := b.name(folder, parts, p); nerr == nil {
 					files = named
 				}
 			}
@@ -395,8 +404,8 @@ type part struct {
 }
 
 // page receives one page into a temporary file in the scans folder.
-func (b *Business) page(ctx context.Context, job escl.Job) (part, error) {
-	f, err := os.CreateTemp(b.cfg.Folder, ".scanning-*.part")
+func (b *Business) page(ctx context.Context, folder string, job escl.Job) (part, error) {
+	f, err := os.CreateTemp(folder, ".scanning-*.part")
 	if err != nil {
 		return part{}, err
 	}
@@ -418,7 +427,7 @@ func (b *Business) page(ctx context.Context, job escl.Job) (part, error) {
 // for one, "…Document-1.jpg" and on for several; " (2)" and on when the
 // minute's name is taken. Never over an existing file: each is linked to
 // its name, which fails rather than replaces.
-func (b *Business) name(parts []part, p Preset) ([]string, error) {
+func (b *Business) name(folder string, parts []part, p profilebus.Profile) ([]string, error) {
 	stem := b.cfg.Now().Format("2006-01-02 15.04") + " " + cleanName(p.Name)
 
 	for n := 1; n < 1000; n++ {
@@ -435,11 +444,11 @@ func (b *Business) name(parts []part, p Preset) ([]string, error) {
 			}
 		}
 
-		if taken(b.cfg.Folder, base) {
+		if taken(folder, base) {
 			continue
 		}
 
-		files, err := linkAll(b.cfg.Folder, parts, names)
+		files, err := linkAll(folder, parts, names)
 		if errors.Is(err, fs.ErrExist) {
 			continue // made by another program meanwhile: the next number
 		}
@@ -504,7 +513,7 @@ func cleanName(name string) string {
 
 // stopped is why a scan stopped half way, in words: the scanner's status
 // says a jam, or the connection's error does.
-func (b *Business) stopped(err error, job escl.Job, got int, p Preset) string {
+func (b *Business) stopped(err error, job escl.Job, got int, p profilebus.Profile) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -532,7 +541,7 @@ func (b *Business) cancelJob(job escl.Job) {
 }
 
 // words is an error before the first page, as a person should read it.
-func (b *Business) words(err error, s scannerbus.Scanner, p Preset) error {
+func (b *Business) words(err error, s scannerbus.Scanner, p profilebus.Profile) error {
 	switch {
 	case isA[escl.PinChanged](err), errors.Is(err, escl.ErrNotPinned):
 		return Invalid{s.Name + "'s identity changed since it was added. Look at it in Scanners before scanning."}
@@ -626,7 +635,7 @@ func (b *Business) Cancel(id string) error {
 	return nil
 }
 
-// Folder is where scans are saved.
+// Folder is where scans are saved when their profile names no folder.
 func (b *Business) Folder() string { return b.cfg.Folder }
 
 // Busy reports whether any scan is running.
