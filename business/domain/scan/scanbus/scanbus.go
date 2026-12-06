@@ -42,6 +42,7 @@ import (
 
 	"github.com/jroedel/scanner/business/domain/profile/profilebus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
+	"github.com/jroedel/scanner/foundation/blank"
 	"github.com/jroedel/scanner/foundation/escl"
 	"github.com/jroedel/scanner/foundation/ocr"
 	"github.com/jroedel/scanner/foundation/pdf"
@@ -114,6 +115,7 @@ type Step string
 
 const (
 	Collecting Step = ""           // the pages coming
+	Checking   Step = "checking"   // looking for blank pages to leave out
 	Reading    Step = "reading"    // Tesseract making the PDF searchable
 	Assembling Step = "assembling" // the pages going into a PDF
 )
@@ -427,6 +429,13 @@ func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p prof
 // note on the scan, never a failure: a PDF that can't be searched is still
 // the scan.
 func (b *Business) keep(ctx context.Context, r *running, folder string, parts []part, p profilebus.Profile, dpi int) ([]string, error) {
+	if p.LeaveOutBlank {
+		parts = b.leaveOutBlank(ctx, r, parts, p)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+
 	if p.Output != profilebus.PDF {
 		return b.name(folder, parts, p)
 	}
@@ -473,6 +482,61 @@ func (b *Business) keep(ctx context.Context, r *running, folder string, parts []
 	}
 
 	return b.name(folder, []part{{tmp: tmp, ext: ".pdf"}}, p)
+}
+
+// leaveOutBlank is the pages without the blank ones (foundation/blank, for
+// how a page is judged), and a note saying which were left out. Their
+// temporary files are removed with the rest by collect. A page that can't be
+// judged is kept; so is every page when all of them look blank, since a
+// scan of nothing is more likely paper in the wrong way up than a stack of
+// empty sheets, and keeping them shows it.
+func (b *Business) leaveOutBlank(ctx context.Context, r *running, parts []part, p profilebus.Profile) []part {
+	b.update(r, func(s *Scan) { s.Step = Checking })
+
+	var (
+		kept []part
+		left []string // page numbers, from 1
+	)
+
+	for i, pt := range parts {
+		if ctx.Err() != nil {
+			return parts
+		}
+
+		look, err := blank.File(pt.tmp)
+		if err != nil {
+			b.cfg.Log.Warn("couldn't look at a page for blankness", "scan", r.scan.ID, "page", i+1, "err", err)
+		}
+
+		if err == nil && look.Blank {
+			left = append(left, strconv.Itoa(i+1))
+			continue
+		}
+
+		kept = append(kept, pt)
+	}
+
+	switch {
+	case len(left) == 0:
+		return parts
+
+	case len(kept) == 0:
+		n := "Every page looked blank, so all were kept."
+		if p.Source != profilebus.FeederBothSides {
+			n = "Every page looked blank, so all were kept. If the paper went in the other way up, turn it over and press " + p.Name + " again."
+		}
+
+		b.note(r, n)
+
+		return parts
+
+	case len(left) == 1:
+		b.note(r, "Page "+left[0]+" was blank, and was left out.")
+	default:
+		b.note(r, "Pages "+list(left)+" were blank, and were left out.")
+	}
+
+	return kept
 }
 
 // reader is Tesseract and the profile's languages it has, or false when it

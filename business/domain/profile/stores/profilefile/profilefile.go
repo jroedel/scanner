@@ -45,6 +45,7 @@ type row struct {
 	Languages  []string `toml:"languages,omitempty"`
 	Folder     string   `toml:"folder,omitempty"`
 	Hidden     bool     `toml:"hidden,omitempty"`
+	NoBlank    bool     `toml:"leave_out_blank,omitempty"`
 	Start      bool     `toml:"start_when_loaded,omitempty"`
 }
 
@@ -68,7 +69,7 @@ func (f *File) Load() ([]profilebus.Profile, error) {
 			ID: r.ID, Name: r.Name, Scanner: r.Scanner,
 			Source: profilebus.Source(r.Source), Color: profilebus.Color(r.Color), Resolution: r.Resolution,
 			Output: profilebus.Output(r.Output), OCR: r.OCR, Languages: r.Languages,
-			Folder: r.Folder, Hidden: r.Hidden, StartWhenLoaded: r.Start,
+			Folder: r.Folder, Hidden: r.Hidden, LeaveOutBlank: r.NoBlank, StartWhenLoaded: r.Start,
 		})
 	}
 
@@ -84,7 +85,7 @@ func (f *File) Save(list []profilebus.Profile) error {
 			ID: p.ID, Name: p.Name, Scanner: p.Scanner,
 			Source: string(p.Source), Color: string(p.Color), Resolution: p.Resolution,
 			Output: string(p.Output), OCR: p.OCR, Languages: p.Languages,
-			Folder: p.Folder, Hidden: p.Hidden, Start: p.StartWhenLoaded,
+			Folder: p.Folder, Hidden: p.Hidden, NoBlank: p.LeaveOutBlank, Start: p.StartWhenLoaded,
 		})
 	}
 

@@ -108,6 +108,12 @@ type Profile struct {
 	// Hidden is a button not shown on the Scan page.
 	Hidden bool
 
+	// LeaveOutBlank leaves out the pages with nothing on them, such as
+	// the empty backs of one-sided sheets in a two-sided scan (docs/07,
+	// "Blank pages"; Jeff, 5 Dec 2026). Off unless chosen: a page left out
+	// is a page nobody sees again.
+	LeaveOutBlank bool
+
 	// StartWhenLoaded is a profile that starts by itself when paper is
 	// put in its scanner's feeder (docs/05, "Start when paper is loaded";
 	// Jeff, 5 Dec 2026): off unless chosen, for a feeder profile only, one
@@ -117,10 +123,15 @@ type Profile struct {
 }
 
 // Describe is what p scans, in a sentence: "Both sides of every sheet in
-// the feeder, in grey, at 300 dpi." Under its button, and on the Profiles
-// page.
+// the feeder, in grey, at 300 dpi, as a searchable PDF.", and a second when
+// it leaves out blank pages. Under its button, and on the Profiles page.
 func (p Profile) Describe() string {
-	return fmt.Sprintf("%s, in %s, at %d dpi, %s.", SourceWords[p.Source], ColorWords[p.Color], p.Resolution, p.makes())
+	d := fmt.Sprintf("%s, in %s, at %d dpi, %s.", SourceWords[p.Source], ColorWords[p.Color], p.Resolution, p.makes())
+	if p.LeaveOutBlank {
+		d += " Blank pages are left out."
+	}
+
+	return d
 }
 
 // makes is what it makes, as Describe ends.

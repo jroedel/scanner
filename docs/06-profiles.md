@@ -16,6 +16,7 @@ click.
 - Output: PDF, or an image format (PNG, JPEG).
 - Folder and file name pattern (doc 07).
 - Start when paper is loaded (doc 05), if agreed.
+- Leave out blank pages (doc 07, "Blank pages"): off unless chosen.
 
 ## The two preloaded (Jeff, 5 Dec 2026)
 
@@ -26,6 +27,7 @@ click.
 | Resolution | 300 dpi | 600 dpi |
 | OCR | on, if Tesseract is installed | off |
 | Output | PDF | JPEG (Jeff, 5 Dec 2026; doc 07, "Images") |
+| Blank pages | kept | kept |
 
 Their settings can be changed ("set the defaults"); they can't be deleted,
 and **Reset to defaults** puts them back.
@@ -47,7 +49,8 @@ default values. Each holds its name, its scanner (or the default), source,
 colour, resolution, its folder (or the scans folder), and whether it is
 hidden; and what it makes (a searchable PDF, a PDF, or a picture a page)
 and the languages a searchable PDF is read in; and whether it starts by
-itself when paper is put in the feeder (doc 05), one per scanner. A profile written before
+itself when paper is put in the feeder (doc 05), one per scanner; and
+whether it leaves out blank pages (doc 07). A profile written before
 outputs existed keeps making pictures, except Document, which becomes the
 searchable PDF it was meant to be. A file name pattern and "start when paper is loaded" wait for
 those to be decided (doc 07, doc 05).

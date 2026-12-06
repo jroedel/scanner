@@ -78,6 +78,16 @@ func TestWithNothingStoredTheTwoPreloadedAreThere(t *testing.T) {
 		t.Fatalf("Describe: %q", got)
 	}
 
+	// Off as it comes: a page left out is one nobody sees again.
+	if doc.LeaveOutBlank {
+		t.Fatal("Document leaves out blank pages as it comes")
+	}
+
+	doc.LeaveOutBlank = true
+	if got := doc.Describe(); got != "Both sides of every sheet in the feeder, in grey, at 300 dpi, as a searchable PDF. Blank pages are left out." {
+		t.Fatalf("Describe, leaving out blank pages: %q", got)
+	}
+
 	if _, err := b.Profile("nope"); !errors.Is(err, profilebus.ErrNotFound) {
 		t.Fatalf("an unknown profile: %v", err)
 	}

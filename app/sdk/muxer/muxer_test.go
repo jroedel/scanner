@@ -946,6 +946,37 @@ func TestAProfileSavesWhatItMakes(t *testing.T) {
 	}
 }
 
+// A profile's form saves leaving out blank pages, and the Scan page says
+// it under the button.
+func TestAProfileSavesLeavingOutBlankPages(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+	addFake(t, f)
+
+	if form := f.get(t, "/profiles/document"); !strings.Contains(form, `name="leave_out_blank">`) {
+		t.Errorf("the form lacks the box, unticked:\n%s", form)
+	}
+
+	w := f.post(t, "/profiles/document", url.Values{"name": {"Document"}, "source": {"feeder-both-sides"}, "color": {"grey"}, "resolution": {"300"},
+		"makes": {"searchable-pdf"}, "languages": {"eng"}, "leave_out_blank": {"on"}})
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("saving: %d\n%s", w.Code, w.Body)
+	}
+
+	if cfg, _ := os.ReadFile(f.config); !strings.Contains(string(cfg), "leave_out_blank = true") {
+		t.Errorf("the config lacks leave_out_blank:\n%s", cfg)
+	}
+
+	if form := f.get(t, "/profiles/document"); !strings.Contains(form, `name="leave_out_blank" checked>`) {
+		t.Errorf("the form doesn't show the box ticked")
+	}
+
+	if home := f.get(t, "/"); !strings.Contains(home, "Blank pages are left out.") {
+		t.Errorf("the Scan page doesn't say so")
+	}
+}
+
 // A profile set to start when paper is put in says so on the Scan page,
 // with when Scanner would close and stop watching; the status report names
 // the newest scan, for the page to show one the watch started.

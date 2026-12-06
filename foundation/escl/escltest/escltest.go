@@ -56,9 +56,10 @@ type Server struct {
 	simplex  bool
 	requests []string
 
-	sheets    int // sheets in the feeder
-	jamAfter  int // pages, from the start of a job, before the feeder jams; 0 never
-	notReady  int // 503s before each page
+	sheets    int          // sheets in the feeder
+	jamAfter  int          // pages, from the start of a job, before the feeder jams; 0 never
+	notReady  int          // 503s before each page
+	blanks    map[int]bool // pages, numbered in each job from 1, given blank; nil, none marked
 	settings  []string
 	cancelled []string
 	jobs      map[string]*job
@@ -162,6 +163,19 @@ func (s *Server) LoadFeeder(sheets int) {
 // JamAfter makes the feeder jam after giving pages pages of a job: the next
 // page is answered 500, and ScannerStatus says Stopped and ScannerAdfJam.
 func (s *Server) JamAfter(pages int) { s.mu.Lock(); s.jamAfter = pages; s.mu.Unlock() }
+
+// Blanks makes the pages numbered (from 1, in each job) plain paper, and
+// marks every other page with a dark bar, as a line of writing: for a test
+// of leaving out blank pages. Without it a page is a plain shade.
+func (s *Server) Blanks(pages ...int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.blanks = map[int]bool{}
+	for _, n := range pages {
+		s.blanks[n] = true
+	}
+}
 
 // NotReady makes each page answer 503, "not ready yet", times times before
 // it comes, as a feeder pulling the next sheet does.
@@ -372,7 +386,14 @@ func (s *Server) serveJob(w http.ResponseWriter, r *http.Request) {
 			}
 
 			w.Header().Set("Content-Type", "image/jpeg")
-			w.Write(page(j.given))
+			switch {
+			case s.blanks == nil:
+				w.Write(page(j.given, false))
+			case s.blanks[j.given]:
+				w.Write(blankPage())
+			default:
+				w.Write(page(j.given, true))
+			}
 		}
 
 	default:
@@ -381,15 +402,25 @@ func (s *Server) serveJob(w http.ResponseWriter, r *http.Request) {
 }
 
 // page is an invented page: a small grey sheet, a shade darker for each
-// page number, so a test can tell the pages apart and see their order. No
-// document, real or made to look real, is ever in it.
-func page(n int) []byte {
+// page number, so a test can tell the pages apart and see their order, and,
+// marked, a dark bar across its middle. No document, real or made to look
+// real, is ever in it.
+func page(n int, marked bool) []byte {
+	return sheet(uint8(250-10*(n%20)), marked)
+}
+
+// blankPage is plain paper.
+func blankPage() []byte { return sheet(245, false) }
+
+func sheet(shade uint8, marked bool) []byte {
 	img := image.NewGray(image.Rect(0, 0, 85, 110))
-	shade := uint8(250 - 10*(n%20))
 
 	for y := range 110 {
 		for x := range 85 {
 			img.SetGray(x, y, color.Gray{Y: shade})
+			if marked && y >= 52 && y < 58 && x >= 20 && x < 65 {
+				img.SetGray(x, y, color.Gray{Y: 30})
+			}
 		}
 	}
 

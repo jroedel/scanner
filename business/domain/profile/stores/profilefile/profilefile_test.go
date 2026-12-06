@@ -30,7 +30,7 @@ func TestProfilesSurviveTheFileAndLeaveTheRestAlone(t *testing.T) {
 
 	want := []profilebus.Profile{
 		{ID: "document", Name: "Letters", Scanner: "office", Source: profilebus.FeederBothSides, Color: profilebus.Grey, Resolution: 300,
-			Output: profilebus.PDF, OCR: true, Languages: []string{"eng", "deu"}, Folder: "/home/someone/Letters"},
+			Output: profilebus.PDF, OCR: true, Languages: []string{"eng", "deu"}, Folder: "/home/someone/Letters", LeaveOutBlank: true},
 		{ID: "image", Name: "Image", Source: profilebus.Glass, Color: profilebus.Colour, Resolution: 600, Output: profilebus.Pictures, Hidden: true},
 	}
 

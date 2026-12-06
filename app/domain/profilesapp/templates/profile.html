@@ -61,6 +61,12 @@
 {{end}}<p class="hint">Only the languages its pages are in: each one more makes reading slower, and a little less sure.</p>
 </fieldset>
 
+<fieldset>
+<legend>Blank pages</legend>
+<label><input type="checkbox" name="leave_out_blank"{{if .LeaveOutBlank}} checked{{end}}> Leave out blank pages</label>
+<p class="hint">Such as the empty backs of one-sided sheets scanned on both sides. A page with any writing on it is kept, even one word; print showing through from the other side, dust and shadows along an edge don't count. If every page looks blank, all are kept. The scan says which pages it left out.</p>
+</fieldset>
+
 <button type="submit">Save</button>
 <a class="button quiet" href="/profiles">Cancel</a>
 </form>
