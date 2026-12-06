@@ -226,6 +226,7 @@ func (a *App) Save(w http.ResponseWriter, r *http.Request) {
 		Languages:  r.PostForm["languages"],
 		Folder:     r.PostFormValue("folder"),
 
+		LeaveOutBlank:   r.PostFormValue("leave_out_blank") == "on",
 		StartWhenLoaded: r.PostFormValue("start_when_loaded") == "on",
 	}
 

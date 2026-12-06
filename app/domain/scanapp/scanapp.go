@@ -454,6 +454,8 @@ func words(s scanbus.Scan) string {
 	switch s.State {
 	case scanbus.Scanning:
 		switch s.Step {
+		case scanbus.Checking:
+			return pages(s.Pages) + " scanned. Looking for blank pages…"
 		case scanbus.Reading:
 			return pages(s.Pages) + " scanned. Making it searchable…"
 		case scanbus.Assembling:
