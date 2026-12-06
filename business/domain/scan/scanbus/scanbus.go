@@ -150,8 +150,11 @@ func New(cfg Config) *Business {
 
 // startWithin bounds everything before the first page: asking the scanner
 // what it offers, whether its feeder is loaded, and starting the job,
-// waking it if need be.
-const startWithin = 30 * time.Second
+// waking it if need be. The page that pressed the button waits for it, so
+// it stays well inside the server's 30-second write timeout
+// (foundation/web): a scanner that takes longer is said to be unreachable,
+// rather than the page being cut off with no answer at all.
+const startWithin = 20 * time.Second
 
 // Start begins a scan with preset on the scanner scannerID, or on the
 // default scanner when scannerID is empty. It returns once the scanner has
@@ -622,6 +625,9 @@ func (b *Business) Cancel(id string) error {
 
 	return nil
 }
+
+// Folder is where scans are saved.
+func (b *Business) Folder() string { return b.cfg.Folder }
 
 // Busy reports whether any scan is running.
 func (b *Business) Busy() bool {

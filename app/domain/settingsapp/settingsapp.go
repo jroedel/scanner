@@ -37,6 +37,7 @@ type Config struct {
 	// things?" can answer.
 	ConfigFile string
 	DataDir    string
+	ScansDir   string // where scans are saved (docs/07); set with scans = in the file
 
 	// CloseAfter is how long without a request before the program closes;
 	// 0 is "keep it open" (docs/03, "When it closes").
@@ -71,6 +72,7 @@ type settingsView struct {
 	Error   string
 	Config  string
 	Data    string
+	Scans   string
 	Closing string // when it closes, in a sentence
 	Saved   string
 	Updated bool // back from restarting into an update: this version
@@ -87,6 +89,7 @@ func (a *App) render(w http.ResponseWriter, r *http.Request, status int, problem
 		Error:   problem,
 		Config:  a.cfg.ConfigFile,
 		Data:    a.cfg.DataDir,
+		Scans:   a.cfg.ScansDir,
 		Closing: closing(a.cfg.CloseAfter),
 		Saved:   r.URL.Query().Get("saved"),
 		Updates: a.updates(),

@@ -22,6 +22,7 @@ import (
 	"github.com/jroedel/scanner/app/sdk/muxer"
 	"github.com/jroedel/scanner/app/sdk/page"
 	"github.com/jroedel/scanner/app/sdk/presence"
+	"github.com/jroedel/scanner/business/domain/scan/scanbus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/business/domain/scanner/stores/scannerfile"
 	"github.com/jroedel/scanner/business/domain/update/updatebus"
@@ -39,6 +40,33 @@ type fixture struct {
 	quit     chan struct{}
 	network  *network
 	config   string // the fixture's own config.toml, where scanners are kept
+	scans    string // its scans folder
+	desktop  *desktop
+}
+
+// desktop records what would have been opened, and opens nothing.
+type desktop struct {
+	mu     sync.Mutex
+	opened []string
+	shown  [][]string
+}
+
+func (d *desktop) Open(path string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.opened = append(d.opened, path)
+
+	return nil
+}
+
+func (d *desktop) Show(paths ...string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.shown = append(d.shown, paths)
+
+	return nil
 }
 
 // network is a fake mDNS: what it is told is announced.
@@ -90,6 +118,18 @@ func setup(t *testing.T) *fixture {
 	config := filepath.Join(t.TempDir(), "config.toml")
 	scanners := scannerbus.New(scannerbus.Config{Store: scannerfile.New(config), Finder: n, ESCL: &escl.Client{}})
 
+	folder := filepath.Join(t.TempDir(), "scans")
+	d := &desktop{}
+	scans := scanbus.New(scanbus.Config{
+		Scanners: scanners,
+		// 30 tries of 50ms is a second and a half for a page "not ready
+		// yet": the window TestCancelFromTheScanPage presses Cancel in. No
+		// other test asks it to wait.
+		ESCL:   &escl.Client{Wait: 50 * time.Millisecond},
+		Folder: folder,
+		Wake:   time.Millisecond,
+	})
+
 	h, err := muxer.New(muxer.Config{
 		Log:        log,
 		Version:    "v0.0.0-test",
@@ -104,12 +144,15 @@ func setup(t *testing.T) *fixture {
 		Updates:    updatebus.New(updatebus.Config{Version: "v0.0.0-test", Data: t.TempDir()}),
 		Context:    t.Context(),
 		Scanners:   scanners,
+		Scans:      scans,
+		Desktop:    d,
+		ScansDir:   folder,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	return &fixture{h: h, sessions: sessions, keys: keys, quit: quit, network: n, config: config}
+	return &fixture{h: h, sessions: sessions, keys: keys, quit: quit, network: n, config: config, scans: folder, desktop: d}
 }
 
 type req struct {
@@ -219,6 +262,17 @@ func TestTheGates(t *testing.T) {
 		{"trusting a certificate from another website", req{method: "POST", path: "/scanners/x/trust", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
 		{"the scanners' status with the session", req{method: "GET", path: "/scan/status", session: true}, http.StatusOK},
 		{"the scanners' status without it", req{method: "GET", path: "/scan/status"}, http.StatusUnauthorized},
+		{"scanning from another website", req{method: "POST", path: "/scans", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"scanning without the form token", req{method: "POST", path: "/scans", session: true, site: "same-origin", origin: "http://" + host, form: url.Values{}}, http.StatusForbidden},
+		{"scanning without the session", req{method: "POST", path: "/scans", site: "same-origin", origin: "http://" + host, form: f.token()}, http.StatusUnauthorized},
+		{"scanning, rebound name", req{method: "POST", path: "/scans", host: "evil.example:7470", session: true, site: "same-origin", form: f.token()}, http.StatusMisdirectedRequest},
+		{"a scan's page without the session", req{method: "GET", path: "/scans/x"}, http.StatusUnauthorized},
+		{"a scan never made", req{method: "GET", path: "/scans/x", session: true}, http.StatusNotFound},
+		{"a scan's progress without the session", req{method: "GET", path: "/scans/status?id=x"}, http.StatusUnauthorized},
+		{"cancelling a scan from another website", req{method: "POST", path: "/scans/x/cancel", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"opening a scan from another website", req{method: "POST", path: "/scans/x/open", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"showing a scan from another website", req{method: "POST", path: "/scans/x/show", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"opening a scan without the session", req{method: "POST", path: "/scans/x/open", site: "same-origin", origin: "http://" + host, form: f.token()}, http.StatusUnauthorized},
 		{"removing a scanner that isn't there", req{method: "POST", path: "/scanners/nowhere/remove", session: true, site: "same-origin", origin: "http://" + host, form: f.token()}, http.StatusNotFound},
 	}
 
@@ -562,5 +616,177 @@ func TestTheScanPageSaysWhetherEachScannerIsReady(t *testing.T) {
 	status := f.get(t, "/scan/status")
 	if !strings.Contains(status, `"readiness":"asleep"`) || !strings.Contains(status, `"id":"`+escltest.UUID+`"`) {
 		t.Errorf("the status for the script, with the scanner asleep: %s", status)
+	}
+}
+
+// addFake adds a fake scanner over plain HTTP, by its address, and returns
+// it: the default, as the first added.
+func addFake(t *testing.T, f *fixture) *escltest.Server {
+	t.Helper()
+
+	srv := escltest.New()
+	t.Cleanup(srv.Close)
+
+	if w := f.post(t, "/scanners/address", url.Values{"address": {strings.TrimPrefix(srv.Server.URL, "http://")}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("adding the fake scanner: %d\n%s", w.Code, w.Body)
+	}
+
+	return srv
+}
+
+// waitScan asks a scan's progress, as its page's script does, until it is
+// over.
+func waitScan(t *testing.T, f *fixture, id string) string {
+	t.Helper()
+
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		body := f.get(t, "/scans/status?id="+id)
+		if !strings.Contains(body, `"state":"scanning"`) {
+			return body
+		}
+	}
+
+	t.Fatal("the scan never finished")
+
+	return ""
+}
+
+// The whole of a scan, through the pages, from the fake scanner: the button,
+// its page and its progress, the files in the scans folder, Open and Show in
+// folder, and the Scan page's last scans.
+func TestAScanFromTheButtonToTheFolder(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+
+	if home := f.get(t, "/"); strings.Contains(home, `action="/scans"`) {
+		t.Fatal("the Scan page offers to scan with no scanner added")
+	}
+
+	srv := addFake(t, f)
+	srv.LoadFeeder(2)
+
+	home := f.get(t, "/")
+	for _, want := range []string{`name="preset" value="document"`, `name="preset" value="image"`,
+		"Both sides of every sheet in the feeder, in grey, at 300 dpi.", "saved in " + f.scans} {
+		if !strings.Contains(home, want) {
+			t.Errorf("the Scan page lacks %q", want)
+		}
+	}
+
+	w := f.post(t, "/scans", url.Values{"preset": {"document"}})
+	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/scans/") {
+		t.Fatalf("pressing Document: %d %s\n%s", w.Code, w.Header().Get("Location"), w.Body)
+	}
+
+	id := strings.TrimPrefix(w.Header().Get("Location"), "/scans/")
+
+	if status := waitScan(t, f, id); !strings.Contains(status, `"state":"done"`) || !strings.Contains(status, `"pages":4`) {
+		t.Fatalf("progress: %s", status)
+	}
+
+	page := f.get(t, "/scans/"+id)
+	for _, want := range []string{"Done: 4 pages, saved in " + f.scans, "2026", "Document-4.jpg", "Show in folder", "Scan again"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the scan's page lacks %q:\n%s", want, page)
+		}
+	}
+
+	if strings.Contains(page, "/cancel") {
+		t.Error("a finished scan still offers Cancel")
+	}
+
+	files, _ := filepath.Glob(filepath.Join(f.scans, "*Document-*.jpg"))
+	if len(files) != 4 {
+		t.Fatalf("the scans folder holds %q", files)
+	}
+
+	if w := f.post(t, "/scans/"+id+"/open", url.Values{"file": {"3"}}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/scans/"+id {
+		t.Fatalf("Open: %d %s", w.Code, w.Header().Get("Location"))
+	}
+
+	if w := f.post(t, "/scans/"+id+"/show", url.Values{"from": {"home"}}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" {
+		t.Fatalf("Show in folder: %d %s", w.Code, w.Header().Get("Location"))
+	}
+
+	f.desktop.mu.Lock()
+	opened, shown := f.desktop.opened, f.desktop.shown
+	f.desktop.mu.Unlock()
+
+	if len(opened) != 1 || !strings.HasSuffix(opened[0], "Document-4.jpg") || filepath.Dir(opened[0]) != f.scans {
+		t.Errorf("opened %q", opened)
+	}
+
+	if len(shown) != 1 || len(shown[0]) != 4 {
+		t.Errorf("shown %q", shown)
+	}
+
+	// Only what the scan made: a number past its files opens nothing.
+	if w := f.post(t, "/scans/"+id+"/open", url.Values{"file": {"4"}}); w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "isn&#39;t one this scan made") {
+		t.Errorf("opening a file the scan didn't make: %d", w.Code)
+	}
+
+	if home := f.get(t, "/"); !strings.Contains(home, "Last scans") || !strings.Contains(home, "/scans/"+id) {
+		t.Error("the Scan page doesn't list the scan")
+	}
+}
+
+// A scanner that refuses says why on the Scan page, in words a person can
+// act on, and nothing is started.
+func TestAnEmptyFeederIsSaidOnTheScanPage(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+	srv := addFake(t, f)
+	srv.LoadFeeder(0)
+
+	w := f.post(t, "/scans", url.Values{"preset": {"document"}})
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "The feeder is empty.") {
+		t.Fatalf("an empty feeder: %d\n%s", w.Code, w.Body)
+	}
+
+	if w := f.post(t, "/scans", url.Values{"preset": {"everything"}}); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("a preset that isn't one: %d", w.Code)
+	}
+
+	if entries, _ := os.ReadDir(f.scans); len(entries) != 0 {
+		t.Errorf("a refused scan left %d files", len(entries))
+	}
+}
+
+// Cancel from a scan's page keeps nothing, and the page says so.
+func TestCancelFromTheScanPage(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+	srv := addFake(t, f)
+	srv.LoadFeeder(3)
+	srv.NotReady(1000) // every page "not ready yet", for longer than it takes to press Cancel
+
+	w := f.post(t, "/scans", url.Values{"preset": {"document"}})
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("pressing Document: %d\n%s", w.Code, w.Body)
+	}
+
+	id := strings.TrimPrefix(w.Header().Get("Location"), "/scans/")
+
+	if page := f.get(t, "/scans/"+id); !strings.Contains(page, "/scans/"+id+"/cancel") || !strings.Contains(page, `http-equiv="refresh"`) {
+		t.Fatalf("a running scan's page offers no Cancel, or doesn't refresh without its script:\n%s", page)
+	}
+
+	if w := f.post(t, "/scans/"+id+"/cancel", url.Values{}); w.Code != http.StatusSeeOther {
+		t.Fatalf("Cancel: %d", w.Code)
+	}
+
+	if status := waitScan(t, f, id); !strings.Contains(status, "Cancelled. Nothing was kept.") {
+		t.Fatalf("progress: %s", status)
+	}
+
+	if entries, _ := os.ReadDir(f.scans); len(entries) != 0 {
+		t.Errorf("a cancelled scan left %d files", len(entries))
+	}
+
+	if len(srv.Cancelled()) != 1 {
+		t.Error("the job was not cancelled on the scanner")
 	}
 }

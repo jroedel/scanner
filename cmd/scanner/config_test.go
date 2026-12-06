@@ -72,3 +72,49 @@ func TestWhereTheDataGoes(t *testing.T) {
 		t.Errorf("no --config: data %q (explicit %v, port %d), want %q", c.Data, c.explicit, c.Port, want)
 	}
 }
+
+// Scans go to Scans in the documents folder, or beside a development config,
+// never among the person's real scans (CLAUDE.md, section 6); "~/" and a
+// relative folder are read as a person writes them.
+func TestWhereTheScansGo(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+
+	path := writeConfig(t, "")
+	beside := filepath.Dir(path)
+
+	for body, want := range map[string]string{
+		"":                         filepath.Join(beside, "scans"),
+		"scans = \"~/Paper\"\n":    filepath.Join(home, "Paper"),
+		"scans = \"out\"\n":        filepath.Join(beside, "out"),
+		"scans = \"/srv/scans\"\n": "/srv/scans",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		c, err := loadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if c.Scans != want {
+			t.Errorf("%q: scans in %s, want %s", body, c.Scans, want)
+		}
+	}
+
+	c, err := loadConfig("")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := filepath.Join(home, "Documents", "Scans"); c.Scans != want {
+		t.Errorf("no --config: scans in %s, want %s", c.Scans, want)
+	}
+
+	if _, err := os.Stat(c.Scans); err == nil {
+		t.Error("reading the config made the scans folder; the first scan should")
+	}
+}

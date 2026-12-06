@@ -28,6 +28,15 @@ An image profile saves one file per page (`…-1.png`, `…-2.png`).
   Never overwrite: a second scan in the same minute gets ` (2)`.
 - After a scan: **Open** and **Show in folder** on the Scan page.
 
+Built so far (milestone 3): one folder for every scan, `scans` in the
+config, Scans in the documents folder by default (`~/Documents/Scans` on an
+English desktop, `~/Dokumente/Scans` on a German one, as `user-dirs.dirs`
+names it), made at the first scan. The names as above, with the pages kept
+as JPEG until the PDF arrives: `2026-12-05 14.32 Document-1.jpg`. Open and
+Show in folder on the scan's page and in the Scan page's last scans; Show in
+folder selects the files in the file manager. A folder per profile comes
+with profiles (doc 06).
+
 ## Open questions
 
 1. OCR languages: English only by default, or English and Spanish?

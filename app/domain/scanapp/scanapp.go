@@ -1,39 +1,70 @@
 // Package scanapp is the Scan page, the one Scanner opens at
 // (docs/03-the-local-app.md, "The screens"): one big button per profile, the
-// scanner each uses and whether it is ready, and the last scans.
+// scanner each uses and whether it is ready, and the last scans, each with
+// Open and Show in folder.
 //
-// Until scanning arrives (docs/01-overview.md, "Order of work", step 3) it
-// lists the scanners added, the default first, each with whether it is
-// ready and what is in its feeder (docs/04-scanners.md, "Status"), and sends
-// a person with none to Scanners to add one.
+// Until profiles arrive (docs/01-overview.md, "Order of work", step 4) the
+// buttons are scanbus's two presets, Document and Image, and both scan on the
+// default scanner. A person with no scanner is sent to Scanners to add one.
 //
-// The status is asked when the page is made, so the page is right without
-// its script; the script (status.mjs) then asks StatusPath every few
-// seconds while the page is on screen and puts the server's words in
-// place. Those requests don't count as someone using the program
-// (presence.Ignore), so a page left open doesn't keep it running.
+// Pressing a button is a form post: the server asks the scanner to start,
+// which takes a second or a few (a scanner asleep is woken first), and then
+// sends the browser to that scan's own page, where its pages are counted as
+// they arrive, with Cancel. A scanner that refuses is said on the Scan page
+// itself, in scanbus's words ("The feeder is empty. Put the pages in…").
+//
+// Both pages are right without their scripts: the status of each scanner is
+// asked when the Scan page is made, and a scan's page reloads itself every
+// few seconds while it runs (a <noscript> refresh). The scripts make them
+// live: status.mjs asks StatusPath, scan.mjs asks ScanStatusPath, and the
+// program doesn't count those as someone using it (presence.Ignore), so a
+// page left open doesn't keep it running. A running scan holds it open
+// anyway (scanbus, Config.Hold).
+//
+// Open and Show in folder name a file by its place in the scan's list, never
+// by a path: the page can only open what a scan made.
 package scanapp
 
 import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/jroedel/scanner/app/sdk/page"
+	"github.com/jroedel/scanner/business/domain/scan/scanbus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
+	"github.com/jroedel/scanner/foundation/desktop"
 )
 
 //go:embed templates
 var templates embed.FS
 
+// Desktop opens a scan's files on this computer (foundation/desktop); the
+// tests give one that only records.
+type Desktop interface {
+	Open(path string) error
+	Show(paths ...string) error
+}
+
 // Config is what the app needs.
 type Config struct {
 	Render   *page.Renderer
 	Scanners *scannerbus.Business
+	Scans    *scanbus.Business
+	Desktop  Desktop
+
+	// Context is the program's own: a scan outlives the request that
+	// started it.
+	Context context.Context
 }
 
 // App holds the handlers.
@@ -45,37 +76,74 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 
+	if err := cfg.Render.Add("scanning", templates, "templates/scanning.html"); err != nil {
+		return nil, err
+	}
+
 	return &App{cfg: cfg}, nil
 }
 
-// StatusPath is where the page's script asks for the scanners' status.
+// StatusPath is where the Scan page's script asks for the scanners' status.
 const StatusPath = "/scan/status"
+
+// ScanStatusPath is where a scan's page asks how it is going, with ?id=. A
+// fixed path rather than /scans/{id}/status, so that presence.Ignore, which
+// matches paths exactly, can name it.
+const ScanStatusPath = "/scans/status"
 
 // askFor bounds asking every scanner for its status, all at once. A scanner
 // that is on answers in well under a second; one that isn't is said to be
 // unreachable rather than waited for.
 const askFor = 4 * time.Second
 
+// presets are the buttons, in order.
+var presets = []scanbus.Preset{scanbus.Document, scanbus.Image}
+
+// --- the Scan page --------------------------------------------------------------
+
 type scannerView struct {
 	scannerbus.Scanner
 	Status scannerbus.Status
 }
 
+type presetView struct {
+	Key, Name, Words string
+}
+
 type scanView struct {
 	Scanners []scannerView // the default first
+	Presets  []presetView
+	Default  string // the default scanner's name: the one the buttons use
+	Recent   []scanSummary
+	Folder   string
 	Error    string
 }
 
 // Scan is the home page.
 func (a *App) Scan(w http.ResponseWriter, r *http.Request) {
+	a.home(w, r, http.StatusOK, "")
+}
+
+func (a *App) home(w http.ResponseWriter, r *http.Request, status int, problem string) {
 	list, err := a.scanners(r.Context())
 
-	v := scanView{Scanners: list}
+	v := scanView{Scanners: list, Folder: a.cfg.Scans.Folder(), Error: problem}
 	if err != nil {
 		v.Error = "Scanner couldn't read its list of scanners: " + err.Error()
 	}
 
-	a.cfg.Render.Render(w, r, http.StatusOK, "scan", v)
+	if len(list) > 0 && list[0].Default {
+		v.Default = list[0].Name
+		for _, p := range presets {
+			v.Presets = append(v.Presets, presetView{Key: key(p), Name: p.Name, Words: describe(p)})
+		}
+	}
+
+	for _, s := range a.cfg.Scans.Recent() {
+		v.Recent = append(v.Recent, summary(s, a.cfg.Scans.Folder()))
+	}
+
+	a.cfg.Render.Render(w, r, status, "scan", v)
 }
 
 // statusJSON is one scanner's status, for the page's script: the same
@@ -104,8 +172,7 @@ func (a *App) Status(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(struct {
+	writeJSON(w, struct {
 		Scanners []statusJSON `json:"scanners"`
 	}{out})
 }
@@ -142,4 +209,230 @@ func (a *App) scanners(ctx context.Context) ([]scannerView, error) {
 	wg.Wait()
 
 	return out, nil
+}
+
+// --- a scan ---------------------------------------------------------------------
+
+// Start is a button pressed: start the scan, then go to its page.
+func (a *App) Start(w http.ResponseWriter, r *http.Request) {
+	i := slices.IndexFunc(presets, func(p scanbus.Preset) bool { return key(p) == r.PostFormValue("preset") })
+	if i < 0 {
+		a.home(w, r, http.StatusUnprocessableEntity, "Choose Document or Image.")
+		return
+	}
+
+	s, err := a.cfg.Scans.Start(a.cfg.Context, r.PostFormValue("scanner"), presets[i])
+	if err != nil {
+		if inv, ok := errors.AsType[scanbus.Invalid](err); ok {
+			a.home(w, r, http.StatusConflict, inv.Sentence)
+			return
+		}
+
+		a.home(w, r, http.StatusInternalServerError, "Scanner couldn't start the scan: "+err.Error())
+
+		return
+	}
+
+	http.Redirect(w, r, "/scans/"+s.ID, http.StatusSeeOther)
+}
+
+type fileView struct {
+	Index int
+	Name  string
+}
+
+// scanSummary is a scan as both pages show it.
+type scanSummary struct {
+	ID, Preset, Scanner string
+	State               string
+	Running             bool
+	Words               string
+	Notes               []string
+	Files               []fileView
+	When                string
+}
+
+type scanningView struct {
+	scanSummary
+	Error string
+}
+
+// Scanning is a scan's own page.
+func (a *App) Scanning(w http.ResponseWriter, r *http.Request) {
+	a.scanning(w, r, http.StatusOK, "")
+}
+
+func (a *App) scanning(w http.ResponseWriter, r *http.Request, status int, problem string) {
+	s, err := a.cfg.Scans.Scan(r.PathValue("id"))
+	if errors.Is(err, scanbus.ErrNotFound) {
+		// Scans are remembered while the program runs; after a restart
+		// the files are in the folder, and the page says where.
+		a.home(w, r, http.StatusNotFound, "That scan isn't remembered any more: Scanner has restarted since. Its files are in "+a.cfg.Scans.Folder()+".")
+		return
+	}
+
+	a.cfg.Render.Render(w, r, status, "scanning", scanningView{scanSummary: summary(s, a.cfg.Scans.Folder()), Error: problem})
+}
+
+// scanJSON is how a scan is going, for its page's script.
+type scanJSON struct {
+	State string `json:"state"`
+	Pages int    `json:"pages"`
+	Words string `json:"words"`
+}
+
+// ScanStatus is how a scan is going, as JSON.
+func (a *App) ScanStatus(w http.ResponseWriter, r *http.Request) {
+	s, err := a.cfg.Scans.Scan(r.URL.Query().Get("id"))
+	if err != nil {
+		http.Error(w, "There is no such scan.", http.StatusNotFound)
+		return
+	}
+
+	writeJSON(w, scanJSON{State: string(s.State), Pages: s.Pages, Words: words(s, a.cfg.Scans.Folder())})
+}
+
+// Cancel stops a scan; its page then says so.
+func (a *App) Cancel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := a.cfg.Scans.Cancel(id); err != nil {
+		http.Error(w, "There is no such scan.", http.StatusNotFound)
+		return
+	}
+
+	// Cancel returns once it has asked; give the scan a moment to be over,
+	// so that the page it lands on says "Cancelled" rather than "Scanning".
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if s, err := a.cfg.Scans.Scan(id); err != nil || s.State != scanbus.Scanning {
+			break
+		}
+	}
+
+	http.Redirect(w, r, "/scans/"+id, http.StatusSeeOther)
+}
+
+// Open opens one of a scan's files, named by its place in the list.
+func (a *App) Open(w http.ResponseWriter, r *http.Request) {
+	a.onDesktop(w, r, func(files []string) error {
+		n, err := strconv.Atoi(r.PostFormValue("file"))
+		if err != nil || n < 0 || n >= len(files) {
+			return errNoSuchFile
+		}
+
+		return a.cfg.Desktop.Open(files[n])
+	})
+}
+
+// Show opens the scans folder with a scan's files selected.
+func (a *App) Show(w http.ResponseWriter, r *http.Request) {
+	a.onDesktop(w, r, func(files []string) error { return a.cfg.Desktop.Show(files...) })
+}
+
+var errNoSuchFile = errors.New("that file isn't one of this scan's")
+
+// onDesktop does something with a scan's files, then goes back to the page
+// the button was on: the Scan page's last scans, or the scan's own.
+func (a *App) onDesktop(w http.ResponseWriter, r *http.Request, do func(files []string) error) {
+	id := r.PathValue("id")
+
+	s, err := a.cfg.Scans.Scan(id)
+	if err != nil {
+		http.Error(w, "There is no such scan.", http.StatusNotFound)
+		return
+	}
+
+	err = errNoSuchFile
+	if len(s.Files) > 0 {
+		err = do(s.Files)
+	}
+
+	var problem string
+
+	switch {
+	case err == nil:
+	case errors.Is(err, desktop.ErrNoDisplay):
+		problem = "There is no desktop on this computer to open it on. The files are in " + a.cfg.Scans.Folder() + "."
+	case errors.Is(err, errNoSuchFile):
+		problem = "That file isn't one this scan made."
+	default:
+		problem = "Ubuntu couldn't open it: " + err.Error() + ". The files are in " + a.cfg.Scans.Folder() + "."
+	}
+
+	back := "/scans/" + id
+	if r.PostFormValue("from") == "home" {
+		back = "/"
+	}
+
+	if problem == "" {
+		http.Redirect(w, r, back, http.StatusSeeOther)
+		return
+	}
+
+	if back == "/" {
+		a.home(w, r, http.StatusInternalServerError, problem)
+		return
+	}
+
+	a.scanning(w, r, http.StatusInternalServerError, problem)
+}
+
+// --- words ----------------------------------------------------------------------
+
+// key is a preset's name in a form: "document".
+func key(p scanbus.Preset) string { return strings.ToLower(p.Name) }
+
+// describe is what a button scans, under its name.
+func describe(p scanbus.Preset) string {
+	where := map[scanbus.Source]string{
+		scanbus.Glass:           "From the glass",
+		scanbus.Feeder:          "Every sheet in the feeder",
+		scanbus.FeederBothSides: "Both sides of every sheet in the feeder",
+	}[p.Source]
+
+	return fmt.Sprintf("%s, in %s, at %d dpi.", where, p.Color, p.Resolution)
+}
+
+func summary(s scanbus.Scan, folder string) scanSummary {
+	v := scanSummary{
+		ID: s.ID, Preset: s.Preset, Scanner: s.Scanner, State: string(s.State),
+		Running: s.State == scanbus.Scanning, Words: words(s, folder), Notes: s.Notes,
+		When: s.Started.Format("15.04"),
+	}
+
+	for i, f := range s.Files {
+		v.Files = append(v.Files, fileView{Index: i, Name: filepath.Base(f)})
+	}
+
+	return v
+}
+
+// words is where a scan is, in a sentence.
+func words(s scanbus.Scan, folder string) string {
+	switch s.State {
+	case scanbus.Scanning:
+		if s.Pages == 0 {
+			return "Scanning on " + s.Scanner + "…"
+		}
+
+		return "Scanning on " + s.Scanner + "… " + pages(s.Pages) + " so far."
+	case scanbus.Done:
+		return "Done: " + pages(s.Pages) + ", saved in " + folder + "."
+	case scanbus.Cancelled:
+		return "Cancelled. Nothing was kept."
+	}
+
+	return s.Problem
+}
+
+func pages(n int) string {
+	if n == 1 {
+		return "1 page"
+	}
+
+	return strconv.Itoa(n) + " pages"
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	json.NewEncoder(w).Encode(v)
 }

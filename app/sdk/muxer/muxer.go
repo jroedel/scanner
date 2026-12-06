@@ -48,6 +48,7 @@ import (
 	"github.com/jroedel/scanner/app/sdk/mid"
 	"github.com/jroedel/scanner/app/sdk/page"
 	"github.com/jroedel/scanner/app/sdk/presence"
+	"github.com/jroedel/scanner/business/domain/scan/scanbus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/business/domain/update/updatebus"
 	"github.com/jroedel/scanner/foundation/web"
@@ -80,6 +81,7 @@ type Config struct {
 
 	ConfigFile string // shown in Settings
 	DataDir    string
+	ScansDir   string
 
 	// CloseAfter is how long without a request before the program closes,
 	// 0 for never: shown in Settings.
@@ -93,6 +95,10 @@ type Config struct {
 
 	// Scanners is the scanners added and found (docs/04).
 	Scanners *scannerbus.Business
+
+	// Scans is scanning (docs/05), and Desktop opens what it made.
+	Scans   *scanbus.Business
+	Desktop scanapp.Desktop
 }
 
 // New builds the handler.
@@ -102,7 +108,13 @@ func New(cfg Config) (http.Handler, error) {
 		return nil, err
 	}
 
-	scan, err := scanapp.New(scanapp.Config{Render: cfg.Render, Scanners: cfg.Scanners})
+	scan, err := scanapp.New(scanapp.Config{
+		Render:   cfg.Render,
+		Scanners: cfg.Scanners,
+		Scans:    cfg.Scans,
+		Desktop:  cfg.Desktop,
+		Context:  cfg.Context,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -116,6 +128,7 @@ func New(cfg Config) (http.Handler, error) {
 		Render:     cfg.Render,
 		ConfigFile: cfg.ConfigFile,
 		DataDir:    cfg.DataDir,
+		ScansDir:   cfg.ScansDir,
 		CloseAfter: cfg.CloseAfter,
 		Updates:    cfg.Updates,
 		Context:    cfg.Context,
@@ -129,6 +142,12 @@ func New(cfg Config) (http.Handler, error) {
 	app := http.NewServeMux()
 	app.HandleFunc("GET /{$}", scan.Scan)
 	app.HandleFunc("GET "+scanapp.StatusPath, scan.Status)
+	app.HandleFunc("POST /scans", scan.Start)
+	app.HandleFunc("GET "+scanapp.ScanStatusPath, scan.ScanStatus)
+	app.HandleFunc("GET /scans/{id}", scan.Scanning)
+	app.HandleFunc("POST /scans/{id}/cancel", scan.Cancel)
+	app.HandleFunc("POST /scans/{id}/open", scan.Open)
+	app.HandleFunc("POST /scans/{id}/show", scan.Show)
 	app.HandleFunc("GET /scanners", scanners.Scanners)
 	app.HandleFunc("POST /scanners", scanners.Add)
 	app.HandleFunc("POST /scanners/address", scanners.AddAddress)
@@ -145,8 +164,9 @@ func New(cfg Config) (http.Handler, error) {
 	app.HandleFunc("POST /quit", launch.Quit)
 
 	// The Scan page's script asks for the status every few seconds by
-	// itself: not someone using the program (app/sdk/presence).
-	cfg.Presence.Ignore(scanapp.StatusPath)
+	// itself, and a scan's page for its progress every second: not someone
+	// using the program (app/sdk/presence).
+	cfg.Presence.Ignore(scanapp.StatusPath, scanapp.ScanStatusPath)
 
 	// The open routes.
 	root := http.NewServeMux()

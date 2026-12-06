@@ -40,16 +40,20 @@ profile or a setting, quit.
 
 - **Scan**: one big button per profile, the default first; the scanner each
   uses and whether it's ready (feeder loaded?); the last scans, each with
-  Open and Show in folder. Built so far: each scanner added, the default
-  first, with whether it is ready and what is in its feeder, kept current by
-  the page's script (doc 04, "Status").
+  Open and Show in folder. Built so far: **Document** and **Image**, docs/06's
+  two preloaded profiles, both on the default scanner, each saying what it
+  scans; the last scans this run, each with Open and Show in folder; each
+  scanner added, the default first, with whether it is ready and what is in
+  its feeder, kept current by the page's script (doc 04, "Status"). A
+  scan's own page counts its pages and offers Cancel (doc 05).
 - **Scanners** (built): the added ones, each asked then and there whether
   it is still the one added, with rename, make default, remove, and accept a
   changed identity; those found on the network, each with **Add** and its
   announced name to edit; **Add by address**.
 - **Profiles**: Document, Image and the person's own; edit, new, delete.
-- **Settings**: keep open or idle time; the scans folder; Tesseract found or
-  not; updates (version, last check, Update now).
+- **Settings**: keep open or idle time; the scans folder (shown; set in the
+  config file for now); Tesseract found or not; updates (version, last
+  check, Update now).
 
 ## Open questions
 

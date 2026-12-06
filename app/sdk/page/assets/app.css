@@ -364,3 +364,33 @@ a[aria-current="page"] { font-weight: 700; color: var(--ink); text-decoration: n
 .status[data-readiness="stopped"]::before,
 .status[data-readiness="changed"]::before { color: var(--money-out); }
 .feeder[hidden] { display: none; }
+
+/* -------------------------------------------------------------------- scan */
+
+/* The buttons: one per profile, big, the default first (docs/03, "The
+   screens"). Each says what it scans under its name, so nobody has to
+   remember which is which. */
+.presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--gap); margin: 0 0 0.5rem; }
+.presets form { display: flex; margin: 0; }
+button.preset {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.35rem;
+	flex: 1;
+	min-height: 6.5rem;
+	padding: 1rem 1.25rem;
+	text-align: left;
+}
+.preset-name { font-size: 1.4rem; }
+.preset-words { font-weight: 400; font-size: 0.9rem; opacity: 0.9; }
+
+/* The last scans, and a scan's files: a line each, its buttons after it. */
+.scans, .files { list-style: none; margin: 0 0 var(--gap); padding: 0; }
+.scan-line { border-bottom: 1px solid var(--line); padding: 0.5rem 0 0; }
+.scan-line p { margin-bottom: 0.25rem; }
+.scan-line .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem; }
+.scan-line .actions form.inline { margin: 0; }
+.files li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.25rem 0; }
+.files form.inline { margin: 0; }
+.file-name { flex: 1 1 16rem; overflow-wrap: anywhere; }
