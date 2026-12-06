@@ -105,7 +105,14 @@ func TestTheFeederGivesEverySheetInOrder(t *testing.T) {
 
 	var c escl.Client
 
-	for duplex, want := range map[bool]int{false: 3, true: 6} {
+	// In this order, not a map's: the duplex job must be the last one sent,
+	// for the check of its settings below.
+	for _, c2 := range []struct {
+		duplex bool
+		want   int
+	}{{false, 3}, {true, 6}} {
+		duplex, want := c2.duplex, c2.want
+
 		s.LoadFeeder(3)
 
 		j, err := c.Start(t.Context(), pinned(s), feederSettings(duplex))
