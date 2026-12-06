@@ -40,9 +40,8 @@ profile or a setting, quit.
 
 - **Scan**: one big button per profile, the default first; the scanner each
   uses and whether it's ready (feeder loaded?); the last scans, each with
-  Open and Show in folder. Built so far: **Document** and **Image**, docs/06's
-  two preloaded profiles, both on the default scanner, each saying what it
-  scans; the last scans this run, each with Open and Show in folder; each
+  Open and Show in folder. Built so far: a button per profile shown (doc
+  06), each saying what it scans, on which scanner and into which folder; the last scans this run, each with Open and Show in folder; each
   scanner added, the default first, with whether it is ready and what is in
   its feeder, kept current by the page's script (doc 04, "Status"). A
   scan's own page counts its pages and offers Cancel (doc 05).

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -261,6 +262,38 @@ func TestTheDefault(t *testing.T) {
 	list, _ := s.bus.Scanners()
 	if len(list) != 1 || list[0].ID != sa.ID || !list[0].Default {
 		t.Errorf("after removing the default: %+v", list)
+	}
+}
+
+// Removing a scanner tells OnRemove which, once it is gone, and not when
+// there was nothing to remove.
+func TestRemovingAScannerSaysWhich(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.toml")
+
+	var told []string
+	bus := scannerbus.New(scannerbus.Config{
+		Store: scannerfile.New(config), Finder: &network{}, ESCL: &escl.Client{},
+		OnRemove: func(id string) error { told = append(told, id); return nil },
+	})
+
+	a := escltest.New()
+	defer a.Close()
+
+	sa, err := bus.Add(t.Context(), scannerbus.Found{Name: "A", URL: a.URL}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := bus.Remove("nowhere"); !errors.Is(err, scannerbus.ErrNotFound) {
+		t.Fatalf("removing no scanner: %v", err)
+	}
+
+	if err := bus.Remove(sa.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Equal(told, []string{sa.ID}) {
+		t.Fatalf("OnRemove was told %q", told)
 	}
 }
 

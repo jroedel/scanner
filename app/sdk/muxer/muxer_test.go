@@ -22,6 +22,8 @@ import (
 	"github.com/jroedel/scanner/app/sdk/muxer"
 	"github.com/jroedel/scanner/app/sdk/page"
 	"github.com/jroedel/scanner/app/sdk/presence"
+	"github.com/jroedel/scanner/business/domain/profile/profilebus"
+	"github.com/jroedel/scanner/business/domain/profile/stores/profilefile"
 	"github.com/jroedel/scanner/business/domain/scan/scanbus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/business/domain/scanner/stores/scannerfile"
@@ -116,7 +118,8 @@ func setup(t *testing.T) *fixture {
 
 	n := &network{}
 	config := filepath.Join(t.TempDir(), "config.toml")
-	scanners := scannerbus.New(scannerbus.Config{Store: scannerfile.New(config), Finder: n, ESCL: &escl.Client{}})
+	profiles := profilebus.New(profilebus.Config{Store: profilefile.New(config)})
+	scanners := scannerbus.New(scannerbus.Config{Store: scannerfile.New(config), Finder: n, ESCL: &escl.Client{}, OnRemove: profiles.ForgetScanner})
 
 	folder := filepath.Join(t.TempDir(), "scans")
 	d := &desktop{}
@@ -145,6 +148,7 @@ func setup(t *testing.T) *fixture {
 		Context:    t.Context(),
 		Scanners:   scanners,
 		Scans:      scans,
+		Profiles:   profiles,
 		Desktop:    d,
 		ScansDir:   folder,
 	})
@@ -667,14 +671,14 @@ func TestAScanFromTheButtonToTheFolder(t *testing.T) {
 	srv.LoadFeeder(2)
 
 	home := f.get(t, "/")
-	for _, want := range []string{`name="preset" value="document"`, `name="preset" value="image"`,
-		"Both sides of every sheet in the feeder, in grey, at 300 dpi.", "saved in " + f.scans} {
+	for _, want := range []string{`name="profile" value="document"`, `name="profile" value="image"`,
+		"Both sides of every sheet in the feeder, in grey, at 300 dpi.", "into " + f.scans + "."} {
 		if !strings.Contains(home, want) {
 			t.Errorf("the Scan page lacks %q", want)
 		}
 	}
 
-	w := f.post(t, "/scans", url.Values{"preset": {"document"}})
+	w := f.post(t, "/scans", url.Values{"profile": {"document"}})
 	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/scans/") {
 		t.Fatalf("pressing Document: %d %s\n%s", w.Code, w.Header().Get("Location"), w.Body)
 	}
@@ -740,12 +744,12 @@ func TestAnEmptyFeederIsSaidOnTheScanPage(t *testing.T) {
 	srv := addFake(t, f)
 	srv.LoadFeeder(0)
 
-	w := f.post(t, "/scans", url.Values{"preset": {"document"}})
+	w := f.post(t, "/scans", url.Values{"profile": {"document"}})
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "The feeder is empty.") {
 		t.Fatalf("an empty feeder: %d\n%s", w.Code, w.Body)
 	}
 
-	if w := f.post(t, "/scans", url.Values{"preset": {"everything"}}); w.Code != http.StatusUnprocessableEntity {
+	if w := f.post(t, "/scans", url.Values{"profile": {"everything"}}); w.Code != http.StatusUnprocessableEntity {
 		t.Errorf("a preset that isn't one: %d", w.Code)
 	}
 
@@ -763,7 +767,7 @@ func TestCancelFromTheScanPage(t *testing.T) {
 	srv.LoadFeeder(3)
 	srv.NotReady(1000) // every page "not ready yet", for longer than it takes to press Cancel
 
-	w := f.post(t, "/scans", url.Values{"preset": {"document"}})
+	w := f.post(t, "/scans", url.Values{"profile": {"document"}})
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("pressing Document: %d\n%s", w.Code, w.Body)
 	}

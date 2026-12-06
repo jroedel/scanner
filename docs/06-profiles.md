@@ -25,18 +25,37 @@ click.
 | Colour | grey | colour |
 | Resolution | 300 dpi | 600 dpi |
 | OCR | on, if Tesseract is installed | off |
-| Output | PDF | PNG (or JPEG?) |
+| Output | PDF | JPEG (Jeff, 5 Dec 2026; doc 07, "Images") |
 
 Their settings can be changed ("set the defaults"); they can't be deleted,
 and **Reset to defaults** puts them back.
+
+Both can be renamed, and hidden from the Scan page (Jeff, 5 Dec 2026):
+hidden isn't deleted, and Reset to defaults shows it again.
 
 ## The person's own
 
 **New profile** (starting from a copy of one), edit, rename, reorder,
 delete. Which profile is the default (the first button).
 
+## Built so far
+
+Kept in the config file as `[[profile]]` tables (`config.example.toml`), in
+the order of the buttons; the first shown is the default, so reordering is
+choosing it. A preloaded profile missing from the file is there with its
+default values. Each holds its name, its scanner (or the default), source,
+colour, resolution, its folder (or the scans folder), and whether it is
+hidden. OCR and output come with doc 07; until then every profile keeps the
+pages as JPEG. A file name pattern and "start when paper is loaded" wait for
+those to be decided (doc 07, doc 05).
+
+The Scan page's buttons are the profiles shown, each saying what it scans,
+on which scanner and into which folder.
+
 ## Open questions
 
 1. The preloaded values above: right?
-2. Can Document and Image be renamed or hidden?
-3. Profiles per computer only, or exported/imported?
+2. ~~Can Document and Image be renamed or hidden?~~ **Both**: renamed,
+   changed and hidden, never deleted (Jeff, 5 Dec 2026).
+3. Profiles per computer only, or exported/imported? **Per computer for
+   now**; export and import later, if wanted (Jeff, 5 Dec 2026).

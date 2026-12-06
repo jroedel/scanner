@@ -48,6 +48,7 @@ import (
 	"github.com/jroedel/scanner/app/sdk/mid"
 	"github.com/jroedel/scanner/app/sdk/page"
 	"github.com/jroedel/scanner/app/sdk/presence"
+	"github.com/jroedel/scanner/business/domain/profile/profilebus"
 	"github.com/jroedel/scanner/business/domain/scan/scanbus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/business/domain/update/updatebus"
@@ -97,8 +98,9 @@ type Config struct {
 	Scanners *scannerbus.Business
 
 	// Scans is scanning (docs/05), and Desktop opens what it made.
-	Scans   *scanbus.Business
-	Desktop scanapp.Desktop
+	Scans    *scanbus.Business
+	Profiles *profilebus.Business
+	Desktop  scanapp.Desktop
 }
 
 // New builds the handler.
@@ -112,6 +114,7 @@ func New(cfg Config) (http.Handler, error) {
 		Render:   cfg.Render,
 		Scanners: cfg.Scanners,
 		Scans:    cfg.Scans,
+		Profiles: cfg.Profiles,
 		Desktop:  cfg.Desktop,
 		Context:  cfg.Context,
 	})

@@ -47,3 +47,26 @@
 # url     = "https://192.0.2.10:443/eSCL"           # HTTPS when it offers it; http:// only when it offers nothing else
 # pin     = "…"                                     # its certificate's SHA-256, remembered when it was added
 # default = true                                    # the one used unless a profile names another
+
+# --- Profiles ---------------------------------------------------------------
+#
+# The Scan page's buttons, in order: the first shown is the default
+# (docs/06-profiles.md). Document and Image are there even when not written
+# here, with these values; written here, these replace them.
+
+# [[profile]]
+# id         = "document"           # document and image came with Scanner; others are made by the program
+# name       = "Document"           # what the button says, and part of each file's name
+# scanner    = ""                   # a [[scanner]] id; empty or absent: the default scanner
+# source     = "feeder-both-sides"  # glass, feeder, or feeder-both-sides
+# color      = "grey"               # colour, grey, or black-and-white
+# resolution = 300                  # dots per inch; the scanner's nearest is used, and the scan says so
+# folder     = ""                   # where its scans go, a whole path; empty: the scans folder above
+# hidden     = false                # true: not on the Scan page
+
+# [[profile]]
+# id         = "image"
+# name       = "Image"
+# source     = "glass"
+# color      = "colour"
+# resolution = 600

@@ -5,17 +5,16 @@
 {{with .Data}}
 {{if .Error}}<p class="notice" role="alert">{{.Error}}</p>{{end}}
 {{if .Scanners}}
-{{if .Presets}}
+{{if .Buttons}}
 <div class="presets">
-{{range .Presets}}
+{{range .Buttons}}
 <form method="post" action="/scans">
 <input type="hidden" name="form_token" value="{{$.FormToken}}">
-<input type="hidden" name="preset" value="{{.Key}}">
-<button type="submit" class="preset"><span class="preset-name">{{.Name}}</span><span class="preset-words">{{.Words}}</span></button>
+<input type="hidden" name="profile" value="{{.ID}}">
+<button type="submit" class="preset"><span class="preset-name">{{.Name}}</span><span class="preset-words">{{.Words}}</span><span class="preset-words">On {{.Scanner}}, into {{.Folder}}.</span></button>
 </form>
 {{end}}
 </div>
-<p class="hint">On {{.Default}}, saved in {{.Folder}}.</p>
 {{end}}
 
 {{if .Recent}}
@@ -23,7 +22,7 @@
 <ul class="scans">
 {{range .Recent}}
 <li class="scan-line" data-state="{{.State}}">
-<p><a href="/scans/{{.ID}}">{{.Preset}} at {{.When}}</a> · {{.Words}}</p>
+<p><a href="/scans/{{.ID}}">{{.Profile}} at {{.When}}</a> · {{.Words}}</p>
 {{if .Files}}<div class="actions">
 <form method="post" action="/scans/{{.ID}}/open" class="inline">
 <input type="hidden" name="form_token" value="{{$.FormToken}}">

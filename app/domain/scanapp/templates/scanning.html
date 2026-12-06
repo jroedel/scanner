@@ -1,11 +1,11 @@
-{{define "title"}}{{.Data.Preset}} · Scanner{{end}}
+{{define "title"}}{{.Data.Profile}} · Scanner{{end}}
 {{define "scripts"}}<script type="module" src="{{asset "scan.mjs"}}"></script>{{end}}
 {{/* Without the script, a running scan's page reloads itself to count its
    pages; with it, scan.mjs does that without the reload. */}}
 {{define "head"}}{{if .Data.Running}}<noscript><meta http-equiv="refresh" content="3"></noscript>{{end}}{{end}}
 {{define "content"}}
 {{with .Data}}
-<h1>{{.Preset}}</h1>
+<h1>{{.Profile}}</h1>
 {{if .Error}}<p class="notice" role="alert">{{.Error}}</p>{{end}}
 <section class="card" data-scan="{{.ID}}" data-state="{{.State}}">
 <h3>{{.Scanner}}</h3>

@@ -3,9 +3,10 @@
 // scanner each uses and whether it is ready, and the last scans, each with
 // Open and Show in folder.
 //
-// Until profiles arrive (docs/01-overview.md, "Order of work", step 4) the
-// buttons are scanbus's two presets, Document and Image, and both scan on the
-// default scanner. A person with no scanner is sent to Scanners to add one.
+// The buttons are the profiles shown (business/domain/profile), in their
+// order, each on the scanner it names or the default one, and saying which
+// and where its scans go. A person with no scanner is sent to Scanners to
+// add one.
 //
 // Pressing a button is a form post: the server asks the scanner to start,
 // which takes a second or a few (a scanner asleep is woken first), and then
@@ -26,20 +27,20 @@
 package scanapp
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/jroedel/scanner/app/sdk/page"
+	"github.com/jroedel/scanner/business/domain/profile/profilebus"
 	"github.com/jroedel/scanner/business/domain/scan/scanbus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/foundation/desktop"
@@ -60,6 +61,7 @@ type Config struct {
 	Render   *page.Renderer
 	Scanners *scannerbus.Business
 	Scans    *scanbus.Business
+	Profiles *profilebus.Business
 	Desktop  Desktop
 
 	// Context is the program's own: a scan outlives the request that
@@ -96,9 +98,6 @@ const ScanStatusPath = "/scans/status"
 // unreachable rather than waited for.
 const askFor = 4 * time.Second
 
-// presets are the buttons, in order.
-var presets = []scanbus.Preset{scanbus.Document, scanbus.Image}
-
 // --- the Scan page --------------------------------------------------------------
 
 type scannerView struct {
@@ -106,14 +105,15 @@ type scannerView struct {
 	Status scannerbus.Status
 }
 
-type presetView struct {
-	Key, Name, Words string
+type buttonView struct {
+	ID, Name, Words string
+	Scanner         string // the scanner's name
+	Folder          string
 }
 
 type scanView struct {
 	Scanners []scannerView // the default first
-	Presets  []presetView
-	Default  string // the default scanner's name: the one the buttons use
+	Buttons  []buttonView
 	Recent   []scanSummary
 	Folder   string
 	Error    string
@@ -132,15 +132,23 @@ func (a *App) home(w http.ResponseWriter, r *http.Request, status int, problem s
 		v.Error = "Scanner couldn't read its list of scanners: " + err.Error()
 	}
 
-	if len(list) > 0 && list[0].Default {
-		v.Default = list[0].Name
-		for _, p := range presets {
-			v.Presets = append(v.Presets, presetView{Key: key(p), Name: p.Name, Words: describe(p)})
+	if len(list) > 0 {
+		profiles, err := a.cfg.Profiles.Shown()
+		if err != nil && v.Error == "" {
+			v.Error = "Scanner couldn't read its profiles: " + err.Error()
+		}
+
+		for _, p := range profiles {
+			v.Buttons = append(v.Buttons, buttonView{
+				ID: p.ID, Name: p.Name, Words: p.Describe(),
+				Scanner: scannerName(list, p.Scanner),
+				Folder:  cmp.Or(p.Folder, a.cfg.Scans.Folder()),
+			})
 		}
 	}
 
 	for _, s := range a.cfg.Scans.Recent() {
-		v.Recent = append(v.Recent, summary(s, a.cfg.Scans.Folder()))
+		v.Recent = append(v.Recent, summary(s))
 	}
 
 	a.cfg.Render.Render(w, r, status, "scan", v)
@@ -215,13 +223,13 @@ func (a *App) scanners(ctx context.Context) ([]scannerView, error) {
 
 // Start is a button pressed: start the scan, then go to its page.
 func (a *App) Start(w http.ResponseWriter, r *http.Request) {
-	i := slices.IndexFunc(presets, func(p scanbus.Preset) bool { return key(p) == r.PostFormValue("preset") })
-	if i < 0 {
-		a.home(w, r, http.StatusUnprocessableEntity, "Choose Document or Image.")
+	p, err := a.cfg.Profiles.Profile(r.PostFormValue("profile"))
+	if err != nil {
+		a.home(w, r, http.StatusUnprocessableEntity, "That profile isn't there any more. Press one of the buttons below.")
 		return
 	}
 
-	s, err := a.cfg.Scans.Start(a.cfg.Context, r.PostFormValue("scanner"), presets[i])
+	s, err := a.cfg.Scans.Start(a.cfg.Context, p)
 	if err != nil {
 		if inv, ok := errors.AsType[scanbus.Invalid](err); ok {
 			a.home(w, r, http.StatusConflict, inv.Sentence)
@@ -243,13 +251,14 @@ type fileView struct {
 
 // scanSummary is a scan as both pages show it.
 type scanSummary struct {
-	ID, Preset, Scanner string
-	State               string
-	Running             bool
-	Words               string
-	Notes               []string
-	Files               []fileView
-	When                string
+	ID, Profile, Scanner string
+	Folder               string
+	State                string
+	Running              bool
+	Words                string
+	Notes                []string
+	Files                []fileView
+	When                 string
 }
 
 type scanningView struct {
@@ -271,7 +280,7 @@ func (a *App) scanning(w http.ResponseWriter, r *http.Request, status int, probl
 		return
 	}
 
-	a.cfg.Render.Render(w, r, status, "scanning", scanningView{scanSummary: summary(s, a.cfg.Scans.Folder()), Error: problem})
+	a.cfg.Render.Render(w, r, status, "scanning", scanningView{scanSummary: summary(s), Error: problem})
 }
 
 // scanJSON is how a scan is going, for its page's script.
@@ -289,7 +298,7 @@ func (a *App) ScanStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, scanJSON{State: string(s.State), Pages: s.Pages, Words: words(s, a.cfg.Scans.Folder())})
+	writeJSON(w, scanJSON{State: string(s.State), Pages: s.Pages, Words: words(s)})
 }
 
 // Cancel stops a scan; its page then says so.
@@ -351,11 +360,11 @@ func (a *App) onDesktop(w http.ResponseWriter, r *http.Request, do func(files []
 	switch {
 	case err == nil:
 	case errors.Is(err, desktop.ErrNoDisplay):
-		problem = "There is no desktop on this computer to open it on. The files are in " + a.cfg.Scans.Folder() + "."
+		problem = "There is no desktop on this computer to open it on. The files are in " + s.Folder + "."
 	case errors.Is(err, errNoSuchFile):
 		problem = "That file isn't one this scan made."
 	default:
-		problem = "Ubuntu couldn't open it: " + err.Error() + ". The files are in " + a.cfg.Scans.Folder() + "."
+		problem = "Ubuntu couldn't open it: " + err.Error() + ". The files are in " + s.Folder + "."
 	}
 
 	back := "/scans/" + id
@@ -378,24 +387,24 @@ func (a *App) onDesktop(w http.ResponseWriter, r *http.Request, do func(files []
 
 // --- words ----------------------------------------------------------------------
 
-// key is a preset's name in a form: "document".
-func key(p scanbus.Preset) string { return strings.ToLower(p.Name) }
+// scannerName is the name of the scanner id, or of the default scanner when
+// id is empty or names none.
+func scannerName(list []scannerView, id string) string {
+	if i := slices.IndexFunc(list, func(s scannerView) bool { return s.ID == id }); id != "" && i >= 0 {
+		return list[i].Name
+	}
 
-// describe is what a button scans, under its name.
-func describe(p scanbus.Preset) string {
-	where := map[scanbus.Source]string{
-		scanbus.Glass:           "From the glass",
-		scanbus.Feeder:          "Every sheet in the feeder",
-		scanbus.FeederBothSides: "Both sides of every sheet in the feeder",
-	}[p.Source]
+	if i := slices.IndexFunc(list, func(s scannerView) bool { return s.Default }); i >= 0 {
+		return list[i].Name
+	}
 
-	return fmt.Sprintf("%s, in %s, at %d dpi.", where, p.Color, p.Resolution)
+	return ""
 }
 
-func summary(s scanbus.Scan, folder string) scanSummary {
+func summary(s scanbus.Scan) scanSummary {
 	v := scanSummary{
-		ID: s.ID, Preset: s.Preset, Scanner: s.Scanner, State: string(s.State),
-		Running: s.State == scanbus.Scanning, Words: words(s, folder), Notes: s.Notes,
+		ID: s.ID, Profile: s.Profile, Scanner: s.Scanner, Folder: s.Folder, State: string(s.State),
+		Running: s.State == scanbus.Scanning, Words: words(s), Notes: s.Notes,
 		When: s.Started.Format("15.04"),
 	}
 
@@ -407,7 +416,7 @@ func summary(s scanbus.Scan, folder string) scanSummary {
 }
 
 // words is where a scan is, in a sentence.
-func words(s scanbus.Scan, folder string) string {
+func words(s scanbus.Scan) string {
 	switch s.State {
 	case scanbus.Scanning:
 		if s.Pages == 0 {
@@ -416,7 +425,7 @@ func words(s scanbus.Scan, folder string) string {
 
 		return "Scanning on " + s.Scanner + "… " + pages(s.Pages) + " so far."
 	case scanbus.Done:
-		return "Done: " + pages(s.Pages) + ", saved in " + folder + "."
+		return "Done: " + pages(s.Pages) + ", saved in " + s.Folder + "."
 	case scanbus.Cancelled:
 		return "Cancelled. Nothing was kept."
 	}
