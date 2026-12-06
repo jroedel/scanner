@@ -18,11 +18,13 @@ package escltest
 
 import (
 	"bytes"
+	"crypto/tls"
 	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -61,6 +63,7 @@ type Server struct {
 	cancelled []string
 	jobs      map[string]*job
 	nextJob   int
+	hellos    int
 }
 
 // job is one scan job: the pages still to give.
@@ -78,6 +81,40 @@ func New() *Server { return start(httptest.NewServer) }
 // NewTLS is a fake scanner over HTTPS, with httptest's own self-signed
 // certificate: as a real scanner's, signed by nobody.
 func NewTLS() *Server { return start(httptest.NewTLSServer) }
+
+// NewRSAOnly is a fake scanner over HTTPS that speaks only TLS 1.2 with
+// RSA key exchange, as HP's OfficeJet Pro 9010 does: Go's usual handshake
+// is refused with "handshake failure". Hellos counts the handshakes it was
+// offered, refused or not.
+func NewRSAOnly() *Server {
+	var s *Server
+
+	s = start(func(h http.Handler) *httptest.Server {
+		srv := httptest.NewUnstartedServer(h)
+		srv.TLS = &tls.Config{
+			MaxVersion:   tls.VersionTLS12,
+			CipherSuites: []uint16{tls.TLS_RSA_WITH_AES_256_GCM_SHA384},
+			GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+				s.mu.Lock()
+				s.hellos++
+				s.mu.Unlock()
+
+				return nil, nil
+			},
+		}
+
+		// The refused handshakes are the point; not worth a log line each.
+		srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+		srv.StartTLS()
+
+		return srv
+	})
+
+	return s
+}
+
+// Hellos is how many TLS handshakes it was offered (NewRSAOnly).
+func (s *Server) Hellos() int { s.mu.Lock(); defer s.mu.Unlock(); return s.hellos }
 
 func start(serve func(http.Handler) *httptest.Server) *Server {
 	s := &Server{state: "Idle", adf: "ScannerAdfEmpty", jobs: map[string]*job{}}

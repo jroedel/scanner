@@ -1,9 +1,14 @@
 package tlspin_test
 
 import (
+	"crypto/tls"
 	"errors"
+	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,5 +81,60 @@ func TestAnotherCertificateIsRefusedBeforeAnyRequest(t *testing.T) {
 
 	if asked {
 		t.Error("the request reached a server with the wrong certificate")
+	}
+}
+
+// RSA key exchange is offered only by the configuration made for it, which
+// leaves the original as it was.
+func TestRSAKeyExchangeIsOnlyOfferedWhenAskedFor(t *testing.T) {
+	base := tlspin.Config("", nil)
+	if base.CipherSuites != nil {
+		t.Fatalf("the usual configuration lists suites: %v", base.CipherSuites)
+	}
+
+	rsa := tlspin.RSAKeyExchange(base)
+	if base.CipherSuites != nil {
+		t.Fatal("RSAKeyExchange changed the configuration it was given")
+	}
+
+	if !slices.Contains(rsa.CipherSuites, tls.TLS_RSA_WITH_AES_256_GCM_SHA384) || !slices.Contains(rsa.CipherSuites, tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256) {
+		t.Fatalf("suites %v: want RSA as well as the usual", rsa.CipherSuites)
+	}
+
+	for _, id := range rsa.CipherSuites {
+		if name := tls.CipherSuiteName(id); strings.Contains(name, "RC4") || strings.Contains(name, "3DES") {
+			t.Errorf("offers %s", name)
+		}
+	}
+
+	if rsa.VerifyConnection == nil || !rsa.InsecureSkipVerify {
+		t.Fatal("the pin check was lost")
+	}
+}
+
+// Only a device's "handshake failure" alert is a refusal worth asking again
+// with RSA: not a closed port, not another alert.
+func TestRefusedHandshakeIsThatAlertOnly(t *testing.T) {
+	// The real thing, from a server that speaks only RSA key exchange.
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	srv.TLS = &tls.Config{MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{tls.TLS_RSA_WITH_AES_128_GCM_SHA256}}
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
+	defer srv.Close()
+
+	_, err := tls.Dial("tcp", srv.Listener.Addr().String(), tlspin.Config("", nil))
+	if !tlspin.RefusedHandshake(err) {
+		t.Fatalf("a refused handshake: %T %v", err, err)
+	}
+
+	for _, other := range []error{
+		nil,
+		errors.New("tls: handshake failure"),
+		&net.OpError{Op: "dial", Err: errors.New("connection refused")},
+		&net.OpError{Op: "remote error", Err: errors.New("tls: protocol version not supported")},
+	} {
+		if tlspin.RefusedHandshake(other) {
+			t.Errorf("%v taken for a refused handshake", other)
+		}
 	}
 }

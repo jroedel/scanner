@@ -34,6 +34,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jroedel/scanner/foundation/tlspin"
@@ -56,6 +57,13 @@ type Client struct {
 	// Wait is how long NextPage waits before asking again when a page
 	// isn't ready; zero is a second. The tests make it short.
 	Wait time.Duration
+
+	// rsa is the scanners' hosts that refused Go's usual handshake and
+	// took one with RSA key exchange (tlspin.RSAKeyExchange): asked that
+	// way straight away for as long as the program runs, rather than
+	// refused once more on every request. Not kept: after a firmware
+	// update the scanner gets the better offer again.
+	rsa sync.Map // host → true
 }
 
 // maxResponse bounds an answer. A capabilities document is a few
@@ -174,6 +182,17 @@ func (e Unreachable) Error() string {
 }
 
 func (e Unreachable) Unwrap() error { return e.Err }
+
+// TLSRefused is a scanner that answered over HTTPS but refused every
+// handshake Scanner offers, RSA key exchange included (tlspin): it is
+// there, so "can't be reached, check that it is on" would send a person
+// to look at the wrong thing.
+type TLSRefused struct{ URL string }
+
+func (e TLSRefused) Error() string {
+	return fmt.Sprintf("the scanner at %s answered, but refused every kind of secure connection Scanner can make. "+
+		"If it can also be reached without one, add it by its address", host(e.URL))
+}
 
 // Busy is a scanner that answered 503: busy with someone at its panel, or
 // waking from sleep. Asking again in a few seconds usually works, and
@@ -323,6 +342,37 @@ func (c *Client) send(ctx context.Context, s Scanner, method, path string, body 
 		target = root.Scheme + "://" + root.Host + path
 	}
 
+	_, rsa := c.rsa.Load(root.Host)
+
+	resp, seen, err := c.do(ctx, s, method, target, body, secure, rsa)
+
+	// A scanner that refuses every suite Go offers by default may take RSA
+	// key exchange (tlspin, the package comment): asked again once that
+	// way, and remembered if it does. A refusal is before any request is
+	// sent, so asking again sends nothing twice.
+	if secure && !rsa && tlspin.RefusedHandshake(err) {
+		if resp, seen, err = c.do(ctx, s, method, target, body, secure, true); err == nil {
+			c.rsa.Store(root.Host, true)
+		}
+	}
+
+	if secure && tlspin.RefusedHandshake(err) {
+		return nil, seen, TLSRefused{URL: s.URL}
+	}
+
+	if err != nil {
+		if pc, ok := errors.AsType[tlspin.PinChanged](err); ok {
+			return nil, seen, PinChanged{Want: pc.Want, Got: pc.Got}
+		}
+
+		return nil, seen, Unreachable{URL: s.URL, Err: unwrapURL(err)}
+	}
+
+	return resp, seen, nil
+}
+
+// do is one request, over a transport of its own.
+func (c *Client) do(ctx context.Context, s Scanner, method, target string, body []byte, secure, rsa bool) (*http.Response, string, error) {
 	var seen string
 
 	transport := &http.Transport{
@@ -330,8 +380,12 @@ func (c *Client) send(ctx context.Context, s Scanner, method, path string, body 
 		TLSHandshakeTimeout: 10 * time.Second,
 		DisableKeepAlives:   true,
 	}
+
 	if secure {
 		transport.TLSClientConfig = tlspin.Config(s.Pin, &seen)
+		if rsa {
+			transport.TLSClientConfig = tlspin.RSAKeyExchange(transport.TLSClientConfig)
+		}
 	}
 
 	client := &http.Client{
@@ -361,15 +415,8 @@ func (c *Client) send(ctx context.Context, s Scanner, method, path string, body 
 	req.Header.Set("Accept", "text/xml, application/xml, image/*, application/pdf")
 
 	resp, err := client.Do(req)
-	if err != nil {
-		if pc, ok := errors.AsType[tlspin.PinChanged](err); ok {
-			return nil, seen, PinChanged{Want: pc.Want, Got: pc.Got}
-		}
 
-		return nil, seen, Unreachable{URL: s.URL, Err: unwrapURL(err)}
-	}
-
-	return resp, seen, nil
+	return resp, seen, err
 }
 
 // unwrapURL drops net/http's "Get "https://…": " prefix, which repeats the

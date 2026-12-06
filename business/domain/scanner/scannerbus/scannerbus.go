@@ -619,6 +619,10 @@ func readiness(st escl.Status, err error) Status {
 			return Status{Readiness: Changed, Words: "Its identity changed since it was added: look at it in Scanners."}
 		case isA[escl.Busy](err):
 			return Status{Readiness: Asleep, Words: "Waking up, or busy. Scanner asks again in a moment."}
+		case isA[escl.TLSRefused](err):
+			// It is on and answering; a firmware update may have
+			// changed what it speaks.
+			return Status{Readiness: Unreachable, Words: "It answers, but refuses every secure connection Scanner can make: look at it in Scanners."}
 		default:
 			return Status{Readiness: Unreachable, Words: "Can't be reached. Check that it is on and on the network."}
 		}
