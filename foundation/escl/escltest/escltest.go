@@ -4,9 +4,12 @@
 // real scanner").
 //
 // It answers ScannerCapabilities and ScannerStatus, and can be told to be
-// busy, asleep, jammed, empty or not a scanner at all. It has no scan jobs
-// yet (docs/05 brings them); a POST is answered 405 and recorded, so a test
-// can show that nothing tried to start one.
+// busy, asleep, jammed, empty or not a scanner at all. It takes scan jobs
+// (docs/05): one page from the glass, or one per sheet loaded in its feeder
+// (two with duplex), each an invented JPEG; it can refuse an empty feeder,
+// jam part way, make each page wait, and records the settings it was sent
+// and the jobs cancelled. Every request is recorded, so a test of something
+// read-only can show that nothing started a job.
 //
 // Everything it says is invented: the model, the UUID and the serial number
 // belong to no real scanner (CLAUDE.md, "This repository is public"). Its
@@ -14,8 +17,15 @@
 package escltest
 
 import (
+	"bytes"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"text/template"
@@ -43,6 +53,23 @@ type Server struct {
 	noUUID   bool
 	simplex  bool
 	requests []string
+
+	sheets    int // sheets in the feeder
+	jamAfter  int // pages, from the start of a job, before the feeder jams; 0 never
+	notReady  int // 503s before each page
+	settings  []string
+	cancelled []string
+	jobs      map[string]*job
+	nextJob   int
+}
+
+// job is one scan job: the pages still to give.
+type job struct {
+	pages  int // still to give
+	given  int
+	waits  int // 503s still to give before the next page
+	feeder bool
+	duplex bool
 }
 
 // New is a fake scanner over plain HTTP.
@@ -53,7 +80,7 @@ func New() *Server { return start(httptest.NewServer) }
 func NewTLS() *Server { return start(httptest.NewTLSServer) }
 
 func start(serve func(http.Handler) *httptest.Server) *Server {
-	s := &Server{state: "Idle", adf: "ScannerAdfEmpty"}
+	s := &Server{state: "Idle", adf: "ScannerAdfEmpty", jobs: map[string]*job{}}
 	s.Server = serve(http.HandlerFunc(s.serve))
 	s.URL = s.Server.URL + "/eSCL"
 
@@ -82,6 +109,43 @@ func (s *Server) NoUUID() { s.mu.Lock(); s.noUUID = true; s.mu.Unlock() }
 // SimplexOnly makes its feeder scan one side only.
 func (s *Server) SimplexOnly() { s.mu.Lock(); s.simplex = true; s.mu.Unlock() }
 
+// LoadFeeder puts sheets in the feeder: ScannerStatus says it is loaded,
+// and a job from the feeder gives one page per sheet, two with duplex.
+func (s *Server) LoadFeeder(sheets int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.sheets = sheets
+	s.adf = "ScannerAdfEmpty"
+	if sheets > 0 {
+		s.adf = "ScannerAdfLoaded"
+	}
+}
+
+// JamAfter makes the feeder jam after giving pages pages of a job: the next
+// page is answered 500, and ScannerStatus says Stopped and ScannerAdfJam.
+func (s *Server) JamAfter(pages int) { s.mu.Lock(); s.jamAfter = pages; s.mu.Unlock() }
+
+// NotReady makes each page answer 503, "not ready yet", times times before
+// it comes, as a feeder pulling the next sheet does.
+func (s *Server) NotReady(times int) { s.mu.Lock(); s.notReady = times; s.mu.Unlock() }
+
+// Settings is every ScanSettings document it was sent, as sent.
+func (s *Server) Settings() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return append([]string(nil), s.settings...)
+}
+
+// Cancelled is the path of every job cancelled.
+func (s *Server) Cancelled() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return append([]string(nil), s.cancelled...)
+}
+
 // Requests is every request it was sent, as "GET /eSCL/ScannerStatus".
 func (s *Server) Requests() []string {
 	s.mu.Lock()
@@ -108,8 +172,14 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.Write([]byte("<!doctype html><title>Router</title><p>Welcome"))
 		return
+	case r.Method == http.MethodPost && r.URL.Path == "/eSCL/ScanJobs":
+		s.startJob(w, r)
+		return
+	case strings.HasPrefix(r.URL.Path, "/eSCL/ScanJobs/"):
+		s.serveJob(w, r)
+		return
 	case r.Method != http.MethodGet:
-		http.Error(w, "this fake scanner takes no scan jobs", http.StatusMethodNotAllowed)
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
 
@@ -179,3 +249,117 @@ var status = template.Must(template.New("status").Parse(strings.TrimSpace(`
 {{if .ADF}}<scan:AdfState>{{.ADF}}</scan:AdfState>{{end}}
 </scan:ScannerStatus>
 `)))
+
+// startJob takes a job, as a scanner does: 201 and where to collect it, or
+// 409 for a feeder with nothing in it.
+func (s *Server) startJob(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	settings := string(body)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.settings = append(s.settings, settings)
+
+	j := &job{feeder: strings.Contains(settings, "<pwg:InputSource>Feeder</pwg:InputSource>")}
+	j.duplex = j.feeder && strings.Contains(settings, "<scan:Duplex>true</scan:Duplex>")
+
+	switch {
+	case j.feeder && s.sheets == 0:
+		http.Error(w, "Conflict", http.StatusConflict)
+		return
+	case j.feeder && j.duplex:
+		j.pages = 2 * s.sheets
+	case j.feeder:
+		j.pages = s.sheets
+	default:
+		j.pages = 1
+	}
+
+	j.waits = s.notReady
+	s.nextJob++
+	id := "job-" + strconv.Itoa(s.nextJob)
+	s.jobs[id] = j
+
+	// Some scanners name themselves "localhost" in the Location; a client
+	// must keep talking to the scanner it reached, so this one does too.
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+
+	w.Header().Set("Location", scheme+"://localhost/eSCL/ScanJobs/"+id)
+	w.WriteHeader(http.StatusCreated)
+}
+
+// serveJob answers a job's NextDocument and its cancelling.
+func (s *Server) serveJob(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/eSCL/ScanJobs/")
+	id, next, _ := strings.Cut(rest, "/")
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	j, ok := s.jobs[id]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+
+	switch {
+	case r.Method == http.MethodDelete && next == "":
+		s.cancelled = append(s.cancelled, r.URL.Path)
+		delete(s.jobs, id)
+		w.WriteHeader(http.StatusOK)
+
+	case r.Method == http.MethodGet && next == "NextDocument":
+		switch {
+		case j.waits > 0:
+			j.waits--
+			http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
+		case j.feeder && s.jamAfter > 0 && j.given >= s.jamAfter && j.pages > 0:
+			s.state, s.adf = "Stopped", "ScannerAdfJam"
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		case j.pages == 0:
+			http.NotFound(w, r)
+		default:
+			j.pages--
+			j.given++
+			j.waits = s.notReady
+
+			if j.feeder && (!j.duplex || j.given%2 == 0) {
+				s.sheets--
+				if s.sheets == 0 {
+					s.adf = "ScannerAdfEmpty"
+				}
+			}
+
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Write(page(j.given))
+		}
+
+	default:
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// page is an invented page: a small grey sheet, a shade darker for each
+// page number, so a test can tell the pages apart and see their order. No
+// document, real or made to look real, is ever in it.
+func page(n int) []byte {
+	img := image.NewGray(image.Rect(0, 0, 85, 110))
+	shade := uint8(250 - 10*(n%20))
+
+	for y := range 110 {
+		for x := range 85 {
+			img.SetGray(x, y, color.Gray{Y: shade})
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		panic(fmt.Sprintf("escltest: encoding a page: %v", err))
+	}
+
+	return buf.Bytes()
+}

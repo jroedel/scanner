@@ -1,10 +1,10 @@
 // Package escl talks to a network scanner in eSCL ("AirScan", Mopria scan):
 // HTTP or HTTPS, and XML (docs/02-architecture.md, "Talking to scanners").
 //
-// This first part only asks: what the scanner can do (ScannerCapabilities)
-// and how it is now (ScannerStatus). Both are read-only, which is all
-// CLAUDE.md lets anything but a person's own click do to a real scanner;
-// sending a scan job arrives with docs/05.
+// It asks what the scanner can do (ScannerCapabilities) and how it is now
+// (ScannerStatus), which are read-only; and it runs a scan job (scan.go),
+// which is not: that scans whatever lies on the glass or in the feeder, and
+// so is only ever started by a person's own click (CLAUDE.md, section 6).
 //
 // Elements are matched by their local name, not their namespace prefix.
 // Scanners agree on the names (pwg:MakeAndModel, scan:Platen) far more
@@ -23,6 +23,7 @@
 package escl
 
 import (
+	"bytes"
 	"context"
 	"encoding/xml"
 	"errors"
@@ -51,6 +52,10 @@ type Client struct {
 	// Dial connects; nil is an ordinary dialer. Main gives one that resolves
 	// .local names by mDNS, which a pure-Go build otherwise can't.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+
+	// Wait is how long NextPage waits before asking again when a page
+	// isn't ready; zero is a second. The tests make it short.
+	Wait time.Duration
 }
 
 // maxResponse bounds an answer. A capabilities document is a few
@@ -66,6 +71,11 @@ type Source struct {
 
 	// Formats are the MIME types it can send pages as.
 	Formats []string
+
+	// FormatExt is whether it lists them as DocumentFormatExt as well as
+	// DocumentFormat: a scan job then names its format in both, and only
+	// then, as sane-airscan does.
+	FormatExt bool
 
 	// Resolutions are the ones it offers with equal X and Y, ascending. A
 	// scanner that gives a range instead has MinResolution and
@@ -258,52 +268,9 @@ func (c *Client) Status(ctx context.Context, s Scanner) (Status, error) {
 // get asks for one document under the scanner's eSCL root and decodes it
 // into out, returning the certificate fingerprint seen over HTTPS.
 func (c *Client) get(ctx context.Context, s Scanner, name string, needPin bool, out any) (string, error) {
-	root, err := url.Parse(strings.TrimRight(s.URL, "/"))
-	if err != nil || root.Host == "" || (root.Scheme != "http" && root.Scheme != "https") {
-		return "", fmt.Errorf("%q is not a scanner's address; it should look like https://192.0.2.10/eSCL", s.URL)
-	}
-
-	secure := root.Scheme == "https"
-	if secure && needPin && s.Pin == "" {
-		return "", ErrNotPinned
-	}
-
-	var seen string
-
-	transport := &http.Transport{
-		DialContext:         c.Dial,
-		TLSHandshakeTimeout: 10 * time.Second,
-		DisableKeepAlives:   true,
-	}
-	if secure {
-		transport.TLSClientConfig = tlspin.Config(s.Pin, &seen)
-	}
-	defer transport.CloseIdleConnections()
-
-	client := &http.Client{
-		Transport: transport,
-
-		// A scanner that redirects is refused rather than followed: a
-		// redirect from HTTP to HTTPS would land on a certificate nobody
-		// pinned, and one from HTTPS anywhere else would leave the pin
-		// behind. Its address is taken as given, and fixed by a person.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, root.String()+"/"+name, nil)
+	resp, seen, err := c.send(ctx, s, http.MethodGet, name, nil, needPin)
 	if err != nil {
-		return "", err
-	}
-
-	req.Header.Set("Accept", "text/xml, application/xml")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		if pc, ok := errors.AsType[tlspin.PinChanged](err); ok {
-			return seen, PinChanged{Want: pc.Want, Got: pc.Got}
-		}
-
-		return seen, Unreachable{URL: s.URL, Err: unwrapURL(err)}
+		return seen, err
 	}
 	defer resp.Body.Close()
 
@@ -328,6 +295,81 @@ func (c *Client) get(ctx context.Context, s Scanner, name string, needPin bool, 
 	}
 
 	return seen, nil
+}
+
+// send makes one request to the scanner and returns its answer, whatever
+// the status, for the caller to read and close; and the certificate
+// fingerprint seen over HTTPS. path is a name under the scanner's eSCL root
+// ("ScannerStatus"), or an absolute path on the scanner ("/eSCL/ScanJobs/7"),
+// as a job's Location gives one: the host is always the scanner's own, so a
+// Location naming another host, or "localhost" as some scanners do, still
+// reaches the scanner pinned.
+//
+// The errors are the ones a connection can fail with: the address isn't a
+// scanner's, ErrNotPinned, PinChanged, Unreachable.
+func (c *Client) send(ctx context.Context, s Scanner, method, path string, body []byte, needPin bool) (*http.Response, string, error) {
+	root, err := url.Parse(strings.TrimRight(s.URL, "/"))
+	if err != nil || root.Host == "" || (root.Scheme != "http" && root.Scheme != "https") {
+		return nil, "", fmt.Errorf("%q is not a scanner's address; it should look like https://192.0.2.10/eSCL", s.URL)
+	}
+
+	secure := root.Scheme == "https"
+	if secure && needPin && s.Pin == "" {
+		return nil, "", ErrNotPinned
+	}
+
+	target := root.String() + "/" + path
+	if strings.HasPrefix(path, "/") {
+		target = root.Scheme + "://" + root.Host + path
+	}
+
+	var seen string
+
+	transport := &http.Transport{
+		DialContext:         c.Dial,
+		TLSHandshakeTimeout: 10 * time.Second,
+		DisableKeepAlives:   true,
+	}
+	if secure {
+		transport.TLSClientConfig = tlspin.Config(s.Pin, &seen)
+	}
+
+	client := &http.Client{
+		Transport: transport,
+
+		// A scanner that redirects is refused rather than followed: a
+		// redirect from HTTP to HTTPS would land on a certificate nobody
+		// pinned, and one from HTTPS anywhere else would leave the pin
+		// behind. Its address is taken as given, and fixed by a person.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, target, reader)
+	if err != nil {
+		return nil, "", err
+	}
+
+	if body != nil {
+		req.Header.Set("Content-Type", "text/xml")
+	}
+
+	req.Header.Set("Accept", "text/xml, application/xml, image/*, application/pdf")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		if pc, ok := errors.AsType[tlspin.PinChanged](err); ok {
+			return nil, seen, PinChanged{Want: pc.Want, Got: pc.Got}
+		}
+
+		return nil, seen, Unreachable{URL: s.URL, Err: unwrapURL(err)}
+	}
+
+	return resp, seen, nil
 }
 
 // unwrapURL drops net/http's "Get "https://…": " prefix, which repeats the
@@ -407,6 +449,7 @@ func (x *xmlInputCaps) source() *Source {
 		s.ColorModes = appendNew(s.ColorModes, p.ColorModes...)
 		s.Formats = appendNew(s.Formats, p.Formats...)
 		s.Formats = appendNew(s.Formats, p.FormatsExt...)
+		s.FormatExt = s.FormatExt || len(p.FormatsExt) > 0
 
 		for _, r := range p.Discrete {
 			// Only square resolutions: nothing here asks for 300 × 600.
