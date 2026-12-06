@@ -1,0 +1,56 @@
+{{define "title"}}Profiles · Scanner{{end}}
+{{define "content"}}
+<h1>Profiles</h1>
+{{with .Data}}
+{{if .Error}}<p class="notice" role="alert">{{.Error}}</p>{{end}}
+{{if eq .Saved "saved"}}<p class="notice ok" role="status">The profile was saved.</p>{{end}}
+{{if eq .Saved "deleted"}}<p class="notice ok" role="status">The profile was deleted.</p>{{end}}
+{{if eq .Saved "reset"}}<p class="notice ok" role="status">The profile is back as it came.</p>{{end}}
+{{if eq .Saved "hidden"}}<p class="notice ok" role="status">That button is off the Scan page. Show it again here whenever you like.</p>{{end}}
+{{if eq .Saved "shown"}}<p class="notice ok" role="status">That button is on the Scan page again.</p>{{end}}
+<p class="hint">Each profile is a button on the Scan page, in this order. The first one shown is the default.</p>
+
+{{range .Profiles}}
+<section class="card" id="profile-{{.ID}}">
+<h3>{{.Name}}{{if .First}} <span class="tag">Default</span>{{end}}{{if .Hidden}} <span class="tag quiet-tag">Hidden</span>{{end}}</h3>
+<p>{{.Words}}</p>
+<p class="hint">On {{.Scanner}}, into {{.Folder}}.</p>
+<div class="actions">
+<a class="button" href="/profiles/{{.ID}}">Edit</a>
+{{if not .Top}}<form method="post" action="/profiles/{{.ID}}/up" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<button type="submit" class="quiet" aria-label="Move {{.Name}} up">Move up</button>
+</form>{{end}}
+{{if not .Bottom}}<form method="post" action="/profiles/{{.ID}}/down" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<button type="submit" class="quiet" aria-label="Move {{.Name}} down">Move down</button>
+</form>{{end}}
+<form method="post" action="/profiles/{{.ID}}/{{if .Hidden}}show{{else}}hide{{end}}" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<button type="submit" class="quiet">{{if .Hidden}}Show on the Scan page{{else}}Hide{{end}}</button>
+</form>
+<form method="post" action="/profiles/{{.ID}}/copy" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<button type="submit" class="quiet">New from this</button>
+</form>
+{{if .Preloaded}}
+<form method="post" action="/profiles/{{.ID}}/reset" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<button type="submit" class="quiet">Reset to defaults</button>
+</form>
+{{else}}
+{{/* A second press to delete, without a script: the first only opens it. */}}
+<details class="confirm">
+<summary class="button quiet">Delete…</summary>
+<form method="post" action="/profiles/{{.ID}}/delete" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<button type="submit">Delete {{.Name}}</button>
+</form>
+</details>
+{{end}}
+</div>
+</section>
+{{end}}
+<p><a class="button quiet" href="/">Back to Scan</a></p>
+{{end}}
+{{end}}

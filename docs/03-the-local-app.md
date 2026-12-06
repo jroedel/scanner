@@ -49,7 +49,10 @@ profile or a setting, quit.
   it is still the one added, with rename, make default, remove, and accept a
   changed identity; those found on the network, each with **Add** and its
   announced name to edit; **Add by address**.
-- **Profiles**: Document, Image and the person's own; edit, new, delete.
+- **Profiles** (built): Document, Image and the person's own, in the order
+  of the buttons, the first shown the default; each with Edit, Move up and
+  down, Hide or Show, New from this (a new profile is always a copy), and
+  Delete, or Reset to defaults for the two that came with Scanner.
 - **Settings**: keep open or idle time; the scans folder (shown; set in the
   config file for now); Tesseract found or not; updates (version, last
   check, Update now).
