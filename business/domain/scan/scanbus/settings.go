@@ -1,6 +1,7 @@
 package scanbus
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -65,10 +66,7 @@ func choose(caps escl.Capabilities, p profilebus.Profile) (escl.Settings, []stri
 		return set, nil, Invalid{fmt.Sprintf("%q is not a place paper goes in.", p.Source)}
 	}
 
-	set.Width, set.Height = src.MaxWidth, src.MaxHeight
-	if set.Width == 0 || set.Height == 0 {
-		set.Width, set.Height = 2550, 3300 // US Letter, for a scanner that doesn't say
-	}
+	set.Width, set.Height = region(p.Paper, src)
 
 	// Colour: the one asked for, or the nearest that keeps the most.
 	mode := ""
@@ -127,6 +125,36 @@ func choose(caps escl.Capabilities, p profilebus.Profile) (escl.Settings, []stri
 	set.FormatExt = src.FormatExt
 
 	return set, notes, nil
+}
+
+// Paper sizes in 300ths of an inch, eSCL's unit: 2550 × 3300 is US Letter.
+const (
+	letterWidth, letterHeight = 2550, 3300
+	a4Width, a4Height         = 2480, 3508
+	legalHeight               = 4200
+)
+
+// region is the area to scan: the paper's, and never more than the scanner
+// scans. A scanner given more than the sheet hands back all of it, white
+// below the sheet's end (an HP Color LaserJet Pro MFP M479fdw, 12 Dec 2026),
+// so for PaperAuto the area is a legal sheet's and the pages are cut to
+// letter afterwards when nothing is printed below (trimPages). A scanner that
+// doesn't say how large it scans is taken to scan letter.
+func region(paper profilebus.Paper, src *escl.Source) (int, int) {
+	maxW, maxH := cmp.Or(src.MaxWidth, letterWidth), cmp.Or(src.MaxHeight, letterHeight)
+
+	w, h := maxW, maxH // PaperLargest
+
+	switch paper {
+	case profilebus.PaperLetter:
+		w, h = letterWidth, letterHeight
+	case profilebus.PaperA4:
+		w, h = a4Width, a4Height
+	case profilebus.PaperLegal, profilebus.PaperAuto, "":
+		w, h = letterWidth, legalHeight
+	}
+
+	return min(w, maxW), min(h, maxH)
 }
 
 // nearest is the resolution offered nearest to want.

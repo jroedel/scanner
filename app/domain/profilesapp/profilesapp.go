@@ -186,6 +186,7 @@ type editView struct {
 	Sources     []choices.Choice
 	Colors      []choices.Choice
 	Resolutions []choices.Choice
+	Papers      []choices.Choice
 	Makes       []choices.Choice
 	Languages   []choices.Choice
 	ScansDir    string
@@ -217,6 +218,7 @@ func (a *App) Save(w http.ResponseWriter, r *http.Request) {
 		Source:     profilebus.Source(r.PostFormValue("source")),
 		Color:      profilebus.Color(r.PostFormValue("color")),
 		Resolution: res,
+		Paper:      profilebus.Paper(r.PostFormValue("paper")),
 		Languages:  r.PostForm["languages"],
 		Folder:     r.PostFormValue("folder"),
 
@@ -256,6 +258,7 @@ func (a *App) edit(w http.ResponseWriter, r *http.Request, status int, p profile
 	v.Sources = choices.Sources(p.Source)
 	v.Colors = choices.Colors(p.Color)
 	v.Resolutions = choices.Resolutions(p.Resolution)
+	v.Papers = choices.Papers(p.Paper)
 	v.Makes = choices.Makes(p)
 	v.Languages = choices.Languages(r.Context(), a.cfg.FindOCR, p.Languages)
 

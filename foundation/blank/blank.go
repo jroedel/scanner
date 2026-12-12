@@ -101,9 +101,21 @@ func Image(img image.Image) Look {
 
 	var look Look
 
+	look.Inked, look.Cells = count(luma, cell, x0, y0, x1, y1)
+
+	// A picture too small to have a cell has nothing to judge, and is
+	// kept.
+	look.Blank = look.Cells > 0 && float64(look.Inked) < float64(look.Cells)*blankBelow
+
+	return look
+}
+
+// count is the cells of the area that have ink in them, and how many were
+// looked at.
+func count(luma func(x, y int) uint8, cell, x0, y0, x1, y1 int) (inked, cells int) {
 	for cy := y0; cy+cell <= y1; cy += cell {
 		for cx := x0; cx+cell <= x1; cx += cell {
-			look.Cells++
+			cells++
 
 			// A stroke's worth: a line one pixel wide across the cell. A
 			// speck smaller than that, or the lone dark pixel of a JPEG's
@@ -118,16 +130,38 @@ func Image(img image.Image) Look {
 			}
 
 			if n >= cell {
-				look.Inked++
+				inked++
 			}
 		}
 	}
 
-	// A picture too small to have a cell has nothing to judge, and is
-	// kept.
-	look.Blank = look.Cells > 0 && float64(look.Inked) < float64(look.Cells)*blankBelow
+	return inked, cells
+}
 
-	return look
+// edge is the fraction of the width, and of the bottom, InkBelow ignores: a
+// third of what Image does, because a legal sheet's last line, a page
+// number, is printed closer to the edge than the shadow of a feeder is wide,
+// and a page wrongly kept long costs white space where one wrongly cut costs
+// writing.
+const edge = 0.01
+
+// InkBelow is how many cells have ink in them in the part of the picture
+// from row y down, the edges aside: not a verdict, a count, for a caller
+// that must not lose anything printed there (cutting a letter page from a
+// legal-length scan). Any ink at all means something may be written there:
+// there is no allowance for dust, because the caller's mistake in that
+// direction is a longer page, not a lost word.
+func InkBelow(img image.Image, y int) int {
+	b := img.Bounds()
+	luma := lumaOf(img)
+
+	cell := max(2, b.Dx()/across)
+
+	inked, _ := count(luma, cell,
+		b.Min.X+int(float64(b.Dx())*edge), max(b.Min.Y+y, b.Min.Y),
+		b.Max.X-int(float64(b.Dx())*edge), b.Max.Y-int(float64(b.Dy())*edge))
+
+	return inked
 }
 
 // lumaOf reads a pixel's grey. A scanner's JPEG decodes as YCbCr (colour)

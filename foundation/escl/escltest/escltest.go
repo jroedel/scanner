@@ -61,6 +61,9 @@ type Server struct {
 	jamAfter  int          // pages, from the start of a job, before the feeder jams; 0 never
 	notReady  int          // 503s before each page
 	blanks    map[int]bool // pages, numbered in each job from 1, given blank; nil, none marked
+	tallW     int          // the pixels a page is wide and tall, as a scanner asked for more than the sheet gives; 0, the small default
+	tallH     int
+	lowInk    map[int]bool // pages given ink near their bottom, in what is below a letter sheet
 	settings  []string
 	cancelled []string
 	jobs      map[string]*job
@@ -175,6 +178,21 @@ func (s *Server) Blanks(pages ...int) {
 	s.blanks = map[int]bool{}
 	for _, n := range pages {
 		s.blanks[n] = true
+	}
+}
+
+// Tall makes its pages width by height pixels, as a scanner asked for a legal
+// area gives for a letter sheet (an HP Color LaserJet Pro MFP M479fdw gives
+// 612 × 1008 points: white below the sheet's end), with a bar in the middle
+// of each page and, on the pages numbered in lowInk, a second near the
+// bottom, where a legal sheet's last lines are.
+func (s *Server) Tall(width, height int, lowInk ...int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.tallW, s.tallH, s.lowInk = width, height, map[int]bool{}
+	for _, n := range lowInk {
+		s.lowInk[n] = true
 	}
 }
 
@@ -400,6 +418,8 @@ func (s *Server) serveJob(w http.ResponseWriter, r *http.Request) {
 
 			w.Header().Set("Content-Type", "image/jpeg")
 			switch {
+			case s.tallW > 0:
+				w.Write(sheetOf(s.tallW, s.tallH, uint8(250-10*(j.given%20)), true, s.lowInk[j.given]))
 			case s.blanks == nil:
 				w.Write(page(j.given, false))
 			case s.blanks[j.given]:
@@ -425,13 +445,21 @@ func page(n int, marked bool) []byte {
 // blankPage is plain paper.
 func blankPage() []byte { return sheet(245, false) }
 
-func sheet(shade uint8, marked bool) []byte {
-	img := image.NewGray(image.Rect(0, 0, 85, 110))
+func sheet(shade uint8, marked bool) []byte { return sheetOf(85, 110, shade, marked, false) }
 
-	for y := range 110 {
-		for x := range 85 {
+// sheetOf is a sheet w by h pixels. Marked, it has a dark bar across its
+// middle; low, another across its last tenth.
+func sheetOf(w, h int, shade uint8, marked, low bool) []byte {
+	img := image.NewGray(image.Rect(0, 0, w, h))
+
+	bar := func(x, y, centre int) bool {
+		return y >= centre-3 && y < centre+3 && x >= w*20/85 && x < w*65/85
+	}
+
+	for y := range h {
+		for x := range w {
 			img.SetGray(x, y, color.Gray{Y: shade})
-			if marked && y >= 52 && y < 58 && x >= 20 && x < 65 {
+			if (marked && bar(x, y, h/2)) || (low && bar(x, y, h*93/100)) {
 				img.SetGray(x, y, color.Gray{Y: 30})
 			}
 		}

@@ -35,6 +35,35 @@ instead of both sides, applies to that scan only. The settings are checked as
 a profile's are (`profilebus.Check`). The feeder watch below starts a saved
 profile directly, with no form.
 
+## Paper size (Jeff, 12 Dec 2026)
+
+A scanner given more than the sheet hands back all of it. An HP Color
+LaserJet Pro MFP M479fdw, asked for its feeder's largest area (14 inches),
+returned pages 8.5 × 14 in for letter sheets, white below the sheet's end
+(measured: every pixel of the extra 3 inches was 253 or 254 of 255; its
+own edge detection, listed in its capabilities, was not found documented and
+isn't used). So how much of the paper to scan is the profile's to say, a
+**Paper size** on every profile and on the scan form (doc 06):
+
+- **Letter, longer when the sheet is** (the default, and what a profile
+  written before the choice gets): the scanner is asked for a legal-length
+  page, and each page is cut to 11 inches when **nothing is printed below the
+  11th inch**. A page with anything below it, a legal sheet with writing low
+  on it, keeps its whole length, and the scan says which pages: "kept whole",
+  when other pages were cut. What is cut is white paper, never ink. A legal
+  sheet with nothing on its last 3 inches becomes a letter page; that loses
+  nothing.
+- **Letter only** (cut at 11 inches, as the scanner is asked), **A4**,
+  **Legal**, and **The largest the scanner scans** (as it was).
+
+What counts as ink is `foundation/blank`'s (a stroke's worth of dark in a
+cell), with a thinner margin at the edges than the blank-page check: a legal
+sheet's page number sits closer to the bottom than a feeder's shadow is wide,
+and a page wrongly kept long costs white space where one wrongly cut costs
+writing. A cut JPEG is written again at quality 95, since Go has no lossless
+crop; a page that isn't cut is not touched. On the glass the same applies,
+to its A4-length bed.
+
 ## Errors, in the person's words
 
 Feeder empty; paper jam; scanner busy (someone at its panel); asleep (woken
@@ -77,10 +106,6 @@ pages, never a real scanner (`CLAUDE.md`, section 6).
    came, or keep nothing, as Cancel does?~~ **Keep them** and say so ("The 3
    pages that came before it are saved"), as the profile makes them (Jeff, 5
    Dec 2026): a person can put the rest in and scan again.
-5. A job asks for the scanner's largest area, 14 inches long from the
-   M479fdw's feeder. Does a feeder crop a letter or A4 sheet to its own
-   length, or hand back a legal-length page with white at the bottom? Needs
-   one real scan of a letter sheet and its page size (doc 04, "What the
-   models seen do"); if it doesn't crop, the region should come from the
-   paper size.
-
+5. ~~A job asks for the scanner's largest area, 14 inches long from the
+   M479fdw's feeder. Does a feeder crop a letter sheet to its own length?~~
+   **No**: it returns 14 inches. See "Paper size" (Jeff, 12 Dec 2026).

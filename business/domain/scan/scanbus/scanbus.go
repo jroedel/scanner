@@ -29,6 +29,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	picture "image"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -43,6 +44,7 @@ import (
 	"github.com/jroedel/scanner/business/domain/profile/profilebus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/foundation/blank"
+	"github.com/jroedel/scanner/foundation/crop"
 	"github.com/jroedel/scanner/foundation/escl"
 	"github.com/jroedel/scanner/foundation/ocr"
 	"github.com/jroedel/scanner/foundation/pdf"
@@ -429,6 +431,12 @@ func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p prof
 // note on the scan, never a failure: a PDF that can't be searched is still
 // the scan.
 func (b *Business) keep(ctx context.Context, r *running, folder string, parts []part, p profilebus.Profile, dpi int) ([]string, error) {
+	b.trimPages(ctx, r, parts, p, dpi)
+
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
 	if p.LeaveOutBlank {
 		parts = b.leaveOutBlank(ctx, r, parts, p)
 		if ctx.Err() != nil {
@@ -482,6 +490,52 @@ func (b *Business) keep(ctx context.Context, r *running, folder string, parts []
 	}
 
 	return b.name(folder, []part{{tmp: tmp, ext: ".pdf"}}, p)
+}
+
+// trimPages cuts each page to letter length when it was scanned longer for
+// want of knowing the sheet, and nothing is printed below the 11th inch
+// (PaperAuto, docs/05 "Paper size"). A page with anything below it keeps its
+// length: a legal sheet, found by what is on it. A page that can't be looked
+// at is kept as it came. A note names the pages kept long when others were
+// cut, since that is a legal sheet among letter ones.
+func (b *Business) trimPages(ctx context.Context, r *running, parts []part, p profilebus.Profile, dpi int) {
+	if p.Paper != profilebus.PaperAuto && p.Paper != "" {
+		return
+	}
+
+	letter := letterHeight * dpi / 300
+	slack := max(dpi/10, 1) // a tenth of an inch: a scanner's own rounding
+
+	var cutPages, longPages []string
+
+	for i, pt := range parts {
+		if ctx.Err() != nil {
+			return
+		}
+
+		n := strconv.Itoa(i + 1)
+
+		cut, height, err := crop.File(pt.tmp, func(img picture.Image) int {
+			if img.Bounds().Dy() <= letter+slack || blank.InkBelow(img, letter) > 0 {
+				return 0
+			}
+
+			return letter
+		})
+
+		switch {
+		case err != nil:
+			b.cfg.Log.Warn("couldn't trim a page", "scan", r.scan.ID, "page", i+1, "err", err)
+		case cut:
+			cutPages = append(cutPages, n)
+		case height > letter+slack:
+			longPages = append(longPages, n)
+		}
+	}
+
+	if len(cutPages) > 0 && len(longPages) > 0 {
+		b.note(r, "Longer than letter, with writing below 11 inches, so kept whole: "+plural(len(longPages), "page")+" ("+list(longPages)+").")
+	}
 }
 
 // leaveOutBlank is the pages without the blank ones (foundation/blank, for

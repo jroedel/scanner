@@ -115,6 +115,21 @@ func Resolutions(chosen int) []Choice {
 	return out
 }
 
+// Papers are how much of the paper can be scanned, the one chosen marked;
+// none chosen is the first, as a profile written without one is read.
+func Papers(chosen profilebus.Paper) []Choice {
+	if chosen == "" {
+		chosen = profilebus.PaperAuto
+	}
+
+	var out []Choice
+	for _, p := range profilebus.Papers {
+		out = append(out, Choice{Value: string(p), Words: profilebus.PaperWords[p], Chosen: p == chosen})
+	}
+
+	return out
+}
+
 // Makes are what a scan can make, the one p makes chosen.
 func Makes(p profilebus.Profile) []Choice {
 	makes := MakesPictures

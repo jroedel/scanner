@@ -78,8 +78,9 @@ invented values for what identifies it.
   the feeder legal long (4200); duplex feeder of 50 sheets; at rest
   `Idle` and `ScannerAdfEmpty`.
 
-Not known until a scan is made by a person: whether the feeder crops a
-letter or A4 sheet to its length when the job asks for 4200 (doc 05, open question 5), and whether black and white comes as a JPEG.
+Measured with one scan (12 Dec 2026): asked for 4200 on a letter sheet its
+feeder returns a 14-inch page, white below the sheet (doc 05, "Paper size").
+Not known until another scan: whether black and white comes as a JPEG.
 
 **A negative serial number** (found 11 Dec 2026, adding an HP Color LaserJet
 Pro MFP M479fdw): its certificate's serial number is negative, which Go has

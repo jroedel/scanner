@@ -405,3 +405,54 @@ func TestASettingsFormIsCheckedAndTidiedButNotSaved(t *testing.T) {
 	_, err = b.Check(bad)
 	invalid(t, err, "languages", "at least one language")
 }
+
+// How much of the paper is scanned is the profile's to say: letter-or-longer
+// unless it says otherwise, which a profile written before the choice also
+// gets, and kept when saved.
+func TestHowMuchOfThePaperDefaultsAndIsKept(t *testing.T) {
+	t.Parallel()
+
+	b, _ := setup(t)
+
+	list, err := b.Profiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, p := range list {
+		if p.Paper != profilebus.PaperAuto {
+			t.Errorf("%s: paper %q, want letter-or-longer", p.Name, p.Paper)
+		}
+	}
+
+	doc, err := b.Profile(profilebus.DocumentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doc.Paper = profilebus.PaperA4
+	if _, err := b.Save(doc); err != nil {
+		t.Fatal(err)
+	}
+
+	got, _ := b.Profile(profilebus.DocumentID)
+	if got.Paper != profilebus.PaperA4 || !strings.Contains(got.Describe(), "Paper: A4.") {
+		t.Errorf("saved as %q, described %q", got.Paper, got.Describe())
+	}
+
+	// A profile saved with none gets the default, and one that isn't a size
+	// is refused.
+	doc.Paper = ""
+	saved, err := b.Save(doc)
+	if err != nil || saved.Paper != profilebus.PaperAuto {
+		t.Errorf("none became %q: %v", saved.Paper, err)
+	}
+
+	doc.Paper = "foolscap"
+	_, err = b.Save(doc)
+	invalid(t, err, "paper", "how much of the paper")
+
+	if d := (profilebus.Profile{Source: profilebus.Glass, Color: profilebus.Grey, Resolution: 300, Output: profilebus.PDF}).Describe(); strings.Contains(d, "Paper") {
+		t.Errorf("the usual choice is said in %q", d)
+	}
+}
