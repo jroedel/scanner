@@ -83,6 +83,44 @@ var DefaultLanguages = []string{"eng", "spa", "deu"}
 // gets the nearest it does, and the scan says so (scanbus).
 var Resolutions = []int{100, 150, 200, 300, 400, 600, 1200}
 
+// Paper is how much of the paper is scanned. A scanner asked for its largest
+// area doesn't crop to the sheet: an HP Color LaserJet Pro MFP M479fdw
+// returned 8.5 × 14 in pages, white below the end of a letter sheet (found
+// 12 Dec 2026), so the size is the profile's to say. The values are what the
+// config file holds.
+type Paper string
+
+const (
+	// PaperAuto is letter, and longer when a sheet needs it: the scanner is
+	// asked for a legal-length page, and what is below the 11th inch is cut
+	// off only when nothing is printed there. A legal sheet with writing
+	// low on it is kept whole; one with nothing there is a letter page.
+	// What is left is white paper, never ink.
+	PaperAuto Paper = "letter-or-longer"
+
+	// PaperLetter is cut at 11 inches whatever is below.
+	PaperLetter Paper = "letter"
+
+	PaperA4    Paper = "a4"
+	PaperLegal Paper = "legal"
+
+	// PaperLargest is the largest area the scanner offers, as it was
+	// before there was a choice.
+	PaperLargest Paper = "largest"
+)
+
+// Papers is every paper size, in the order a form lists them.
+var Papers = []Paper{PaperAuto, PaperLetter, PaperA4, PaperLegal, PaperLargest}
+
+// PaperWords is each as a form says it.
+var PaperWords = map[Paper]string{
+	PaperAuto:    "Letter, longer when the sheet is: legal sheets with anything on their last 3 inches are kept whole",
+	PaperLetter:  "Letter only: cut at 11 inches",
+	PaperA4:      "A4",
+	PaperLegal:   "Legal: 14 inches long",
+	PaperLargest: "The largest the scanner scans",
+}
+
 // Profile is one button.
 type Profile struct {
 	ID   string
@@ -94,6 +132,10 @@ type Profile struct {
 	Source     Source
 	Color      Color
 	Resolution int // dots per inch
+
+	// Paper is how much of the page is scanned; empty is PaperAuto, which
+	// is what a profile written before there was a choice gets.
+	Paper Paper
 
 	// Output is what it makes; OCR, for a PDF, whether its pages are read
 	// so it can be searched, in Languages (Tesseract's codes, "eng").
@@ -127,6 +169,9 @@ type Profile struct {
 // it leaves out blank pages. Under its button, and on the Profiles page.
 func (p Profile) Describe() string {
 	d := fmt.Sprintf("%s, in %s, at %d dpi, %s.", SourceWords[p.Source], ColorWords[p.Color], p.Resolution, p.makes())
+	if p.Paper != "" && p.Paper != PaperAuto {
+		d += " Paper: " + PaperWords[p.Paper] + "."
+	}
 	if p.LeaveOutBlank {
 		d += " Blank pages are left out."
 	}
@@ -173,8 +218,8 @@ const (
 )
 
 var preloaded = []Profile{
-	{ID: DocumentID, Name: "Document", Source: FeederBothSides, Color: Grey, Resolution: 300, Output: PDF, OCR: true, Languages: DefaultLanguages},
-	{ID: ImageID, Name: "Image", Source: Glass, Color: Colour, Resolution: 600, Output: Pictures},
+	{ID: DocumentID, Name: "Document", Source: FeederBothSides, Color: Grey, Resolution: 300, Paper: PaperAuto, Output: PDF, OCR: true, Languages: DefaultLanguages},
+	{ID: ImageID, Name: "Image", Source: Glass, Color: Colour, Resolution: 600, Paper: PaperAuto, Output: Pictures},
 }
 
 // Default is the preloaded profile id as it came.
@@ -291,6 +336,10 @@ func (b *Business) load() ([]Profile, error) {
 	}
 
 	for i := range list {
+		if list[i].Paper == "" {
+			list[i].Paper = PaperAuto
+		}
+
 		if len(list[i].Languages) == 0 {
 			list[i].Languages = slices.Clone(DefaultLanguages)
 		}
@@ -589,6 +638,14 @@ func settings(p Profile) (Profile, error) {
 
 	if !slices.Contains(Colors, p.Color) {
 		return p, Invalid{"color", "Choose colour, grey, or black and white."}
+	}
+
+	if p.Paper == "" {
+		p.Paper = PaperAuto
+	}
+
+	if !slices.Contains(Papers, p.Paper) {
+		return p, Invalid{"paper", "Choose how much of the paper to scan: letter, A4, legal, or the largest the scanner scans."}
 	}
 
 	if !slices.Contains(Outputs, p.Output) {

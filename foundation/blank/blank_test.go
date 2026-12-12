@@ -231,3 +231,50 @@ func TestTiny(t *testing.T) {
 		t.Fatal("a 1 px picture was called blank")
 	}
 }
+
+// InkBelow counts what is printed from a row down, for a caller that must not
+// cut it off: a legal sheet's last line is found, plain white and a speck of
+// dust are not.
+func TestInkBelowFindsWhatIsWrittenLowOnAPage(t *testing.T) {
+	t.Parallel()
+
+	page := func(ink func(img *image.Gray)) *image.Gray {
+		img := image.NewGray(image.Rect(0, 0, 850, 1400))
+		for i := range img.Pix {
+			img.Pix[i] = 254
+		}
+
+		if ink != nil {
+			ink(img)
+		}
+
+		return img
+	}
+
+	line := func(y int) func(*image.Gray) {
+		return func(img *image.Gray) {
+			for yy := y; yy < y+6; yy++ {
+				for x := 200; x < 600; x++ {
+					img.SetGray(x, yy, color.Gray{Y: 20})
+				}
+			}
+		}
+	}
+
+	if n := InkBelow(page(nil), 1100); n != 0 {
+		t.Errorf("white paper has %d inked cells", n)
+	}
+
+	if n := InkBelow(page(line(500)), 1100); n != 0 {
+		t.Errorf("writing above the line counted: %d", n)
+	}
+
+	if n := InkBelow(page(line(1300)), 1100); n == 0 {
+		t.Error("a line on the last inches was not found")
+	}
+
+	// Writing close to the bottom edge, where a page number is.
+	if n := InkBelow(page(line(1380)), 1100); n == 0 {
+		t.Error("a line near the bottom edge was not found")
+	}
+}

@@ -12,6 +12,8 @@ click.
 - Source: glass, feeder, feeder both sides.
 - Colour: colour, grey, black and white.
 - Resolution (DPI).
+- Paper size: letter-or-longer (the default), letter, A4, legal, or the
+  largest the scanner scans (doc 05, "Paper size").
 - OCR: on or off, and the language(s) (doc 07).
 - Output: PDF, or an image format (PNG, JPEG).
 - Folder and file name pattern (doc 07).
@@ -67,7 +69,7 @@ with its settings, and the Scan button is on the form (doc 03). A **Manual
 scan** tile opens it with the default profile's. Settings changed on the
 form are for that scan only and never written to the profile; **JPEG
 only** for pictures, so no PNG choice (doc 07, "Images"). The form has every
-setting but a name and "start by itself".
+setting but a name and "start by itself", paper size among them.
 
 ## Open questions
 

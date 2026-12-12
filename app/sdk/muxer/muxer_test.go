@@ -786,6 +786,7 @@ func TestTheScanFormIsFilledInFromAPreset(t *testing.T) {
 		`name="color" value="grey" checked`,
 		`<option value="300" selected>`,
 		`name="makes" value="searchable-pdf" checked`,
+		`name="paper" value="letter-or-longer" checked`,
 		`name="profile" value="document"`,
 	} {
 		if !strings.Contains(doc, want) {
@@ -824,6 +825,7 @@ func TestAChangeOnTheScanFormIsForThatScanOnly(t *testing.T) {
 	form := scanForm("document")
 	form.Set("source", "feeder")
 	form.Set("makes", "pictures")
+	form.Set("paper", "a4")
 
 	w := f.post(t, "/scans", form)
 	if w.Code != http.StatusSeeOther {
@@ -836,7 +838,7 @@ func TestAChangeOnTheScanFormIsForThatScanOnly(t *testing.T) {
 		t.Errorf("a one-sided scan of two sheets as pictures made %v", entries)
 	}
 
-	if again := f.get(t, "/scan/new?profile=document"); !strings.Contains(again, `name="source" value="feeder-both-sides" checked`) || !strings.Contains(again, `name="makes" value="searchable-pdf" checked`) {
+	if again := f.get(t, "/scan/new?profile=document"); !strings.Contains(again, `name="paper" value="letter-or-longer" checked`) || !strings.Contains(again, `name="source" value="feeder-both-sides" checked`) || !strings.Contains(again, `name="makes" value="searchable-pdf" checked`) {
 		t.Error("the change was kept in the profile")
 	}
 }

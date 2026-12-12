@@ -38,6 +38,12 @@
 <p class="hint">300 dpi is usual for documents, 600 for photos. A scanner that doesn't offer it scans at the nearest it does, and says so.</p>
 </div>
 
+<fieldset{{if eq .Field "paper"}} aria-invalid="true"{{end}}>
+<legend>How much of the paper</legend>
+{{range .Papers}}<label><input type="radio" name="paper" value="{{.Value}}"{{if .Chosen}} checked{{end}} required> {{.Words}}</label>
+{{end}}<p class="hint">A scanner's feeder doesn't stop at the end of a short sheet: it hands back the length it was asked for, so a letter sheet scanned at 14 inches comes with 3 inches of white. The first choice asks for 14 and cuts those off when nothing is printed on them.</p>
+</fieldset>
+
 <fieldset{{if eq .Field "start"}} aria-invalid="true"{{end}}>
 <legend>Starting</legend>
 <label><input type="checkbox" name="start_when_loaded"{{if .StartWhenLoaded}} checked{{end}}> Start by itself when paper is put in the feeder</label>

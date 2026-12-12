@@ -61,6 +61,7 @@
 # source     = "feeder-both-sides"  # glass, feeder, or feeder-both-sides
 # color      = "grey"               # colour, grey, or black-and-white
 # resolution = 300                  # dots per inch; the scanner's nearest is used, and the scan says so
+# paper      = "letter-or-longer"   # letter-or-longer, letter, a4, legal, or largest: how much of the paper (docs/05, "Paper size")
 # output     = "pdf"                # pdf: one PDF of every page; jpeg: a picture a page, as the scanner sends it
 # ocr        = true                 # a PDF read with Tesseract so it can be searched (docs/07)
 # languages  = ["eng", "spa", "deu"] # Tesseract's codes, the most likely first

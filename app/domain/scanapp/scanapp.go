@@ -276,6 +276,7 @@ type formView struct {
 	Sources     []choices.Choice
 	Colors      []choices.Choice
 	Resolutions []choices.Choice
+	Papers      []choices.Choice
 	Makes       []choices.Choice
 	Languages   []choices.Choice
 	ScansDir    string
@@ -337,6 +338,7 @@ func (a *App) form(w http.ResponseWriter, r *http.Request, status int, preset, t
 		Sources:     choices.Sources(p.Source),
 		Colors:      choices.Colors(p.Color),
 		Resolutions: choices.Resolutions(p.Resolution),
+		Papers:      choices.Papers(p.Paper),
 		Makes:       choices.Makes(p),
 		Languages:   choices.Languages(r.Context(), a.cfg.FindOCR, p.Languages),
 		Error:       problem, Field: field,
@@ -369,6 +371,7 @@ func (a *App) Start(w http.ResponseWriter, r *http.Request) {
 		Source:        profilebus.Source(r.PostFormValue("source")),
 		Color:         profilebus.Color(r.PostFormValue("color")),
 		Resolution:    res,
+		Paper:         profilebus.Paper(r.PostFormValue("paper")),
 		Languages:     r.PostForm["languages"],
 		Folder:        r.PostFormValue("folder"),
 		LeaveOutBlank: r.PostFormValue("leave_out_blank") == "on",

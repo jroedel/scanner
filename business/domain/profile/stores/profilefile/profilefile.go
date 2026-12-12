@@ -40,6 +40,7 @@ type row struct {
 	Source     string   `toml:"source"`
 	Color      string   `toml:"color"`
 	Resolution int      `toml:"resolution"`
+	Paper      string   `toml:"paper,omitempty"`
 	Output     string   `toml:"output,omitempty"`
 	OCR        bool     `toml:"ocr,omitempty"`
 	Languages  []string `toml:"languages,omitempty"`
@@ -67,7 +68,7 @@ func (f *File) Load() ([]profilebus.Profile, error) {
 
 		out = append(out, profilebus.Profile{
 			ID: r.ID, Name: r.Name, Scanner: r.Scanner,
-			Source: profilebus.Source(r.Source), Color: profilebus.Color(r.Color), Resolution: r.Resolution,
+			Source: profilebus.Source(r.Source), Color: profilebus.Color(r.Color), Resolution: r.Resolution, Paper: profilebus.Paper(r.Paper),
 			Output: profilebus.Output(r.Output), OCR: r.OCR, Languages: r.Languages,
 			Folder: r.Folder, Hidden: r.Hidden, LeaveOutBlank: r.NoBlank, StartWhenLoaded: r.Start,
 		})
@@ -83,7 +84,7 @@ func (f *File) Save(list []profilebus.Profile) error {
 	for _, p := range list {
 		rows = append(rows, row{
 			ID: p.ID, Name: p.Name, Scanner: p.Scanner,
-			Source: string(p.Source), Color: string(p.Color), Resolution: p.Resolution,
+			Source: string(p.Source), Color: string(p.Color), Resolution: p.Resolution, Paper: string(p.Paper),
 			Output: string(p.Output), OCR: p.OCR, Languages: p.Languages,
 			Folder: p.Folder, Hidden: p.Hidden, NoBlank: p.LeaveOutBlank, Start: p.StartWhenLoaded,
 		})
