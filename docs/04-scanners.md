@@ -81,6 +81,14 @@ invented values for what identifies it.
 Not known until a scan is made by a person: whether the feeder crops a
 letter or A4 sheet to its length when the job asks for 4200 (doc 05, open question 5), and whether black and white comes as a JPEG.
 
+**A negative serial number** (found 11 Dec 2026, adding an HP Color LaserJet
+Pro MFP M479fdw): its certificate's serial number is negative, which Go has
+refused to read since 1.23, before the pin is checked, so the scanner was
+"unreachable" though it answered. The program sets `x509negativeserial=1`
+(`cmd/scanner/main.go`), for the whole program: Go has no switch for one
+connection. The pin still says which device answered; only a rule about how a
+certificate is written is relaxed.
+
 ## Status
 
 From `ScannerStatus`: ready, busy, asleep, unreachable, and the feeder
