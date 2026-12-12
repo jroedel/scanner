@@ -16,6 +16,21 @@
 //
 // From reconcile-checks v0.1.7's cmd/reconcile-checks, less the register,
 // the checks, signing in and Windows.
+// A scanner's certificate may have a negative serial number: HP's printers
+// built on an old firmware do (found 11 Dec 2026, adding an HP Color LaserJet
+// Pro MFP M479fdw, whose handshake failed with "x509: negative serial
+// number"). Go has refused to parse such a certificate since 1.23, and
+// crypto/tls parses the certificate before anything of ours runs, so the
+// pin check (foundation/tlspin) never sees it: the scanner can't be added or
+// reached at all, and the page said it "can't be reached" when it had
+// answered. This setting is the only way to accept it; there is no
+// per-connection switch. It relaxes a rule about how a certificate is
+// written, not whether its issuer is trusted: the pin is still what says
+// which device answered. It applies to the whole program, including the
+// update check against GitHub, whose certificates have positive serials.
+//
+//go:debug x509negativeserial=1
+
 package main
 
 import (
