@@ -354,3 +354,54 @@ func TestOneProfileStartsWhenPaperIsLoaded(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Check is what the scan form asks of its settings: the same as a saved
+// profile's, less what only a saved one has, and nothing is saved.
+func TestASettingsFormIsCheckedAndTidiedButNotSaved(t *testing.T) {
+	t.Parallel()
+
+	b, _ := setup(t)
+
+	good := profilebus.Profile{
+		Name: "Manual", Source: profilebus.Feeder, Color: profilebus.Grey, Resolution: 300,
+		Output: profilebus.PDF, OCR: true, Languages: []string{"eng"}, Folder: "~/Scans",
+		StartWhenLoaded: true, Hidden: true,
+	}
+
+	got, err := b.Check(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.Folder != "/home/someone/Scans" || got.StartWhenLoaded || got.Hidden {
+		t.Errorf("tidied to folder %q, start %v, hidden %v", got.Folder, got.StartWhenLoaded, got.Hidden)
+	}
+
+	// A name another profile has is no matter: nothing is saved under it.
+	good.Name = "Document"
+	if _, err := b.Check(good); err != nil {
+		t.Errorf("a name in use: %v", err)
+	}
+
+	want(t, b, "Document", "Image")
+
+	bad := good
+	bad.Source = "roof"
+	_, err = b.Check(bad)
+	invalid(t, err, "source", "where the paper goes")
+
+	bad = good
+	bad.Resolution = 10
+	_, err = b.Check(bad)
+	invalid(t, err, "resolution", "Choose a resolution")
+
+	bad = good
+	bad.Folder = "Scans"
+	_, err = b.Check(bad)
+	invalid(t, err, "folder", "whole path")
+
+	bad = good
+	bad.Languages = nil
+	_, err = b.Check(bad)
+	invalid(t, err, "languages", "at least one language")
+}

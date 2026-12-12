@@ -1,0 +1,68 @@
+{{/* The scan form: every setting of a scan, filled in from the preset that was
+   pressed (or from the default for a manual scan), to be checked before the
+   one Scan button at the bottom. What is changed here is for this scan only.
+   The fields are the profile form's, less what only a saved profile has: a
+   name, and starting by itself. */}}
+{{define "title"}}{{.Data.Title}} · Scanner{{end}}
+{{define "content"}}
+{{with .Data}}
+<h1>{{.Title}}</h1>
+<p class="hint">{{if .Preset}}These are {{.Title}}'s settings. Change any of them for this scan; the button keeps its own.{{else}}Choose the settings for this scan.{{end}}</p>
+{{if .Error}}<p class="notice" role="alert">{{.Error}}</p>{{end}}
+<form method="post" action="/scans">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<input type="hidden" name="profile" value="{{.Preset}}">
+
+<div class="field">
+<label for="scanner">Scanner</label>
+<select id="scanner" name="scanner">
+{{range .Scanners}}<option value="{{.Value}}"{{if .Chosen}} selected{{end}}>{{.Words}}</option>
+{{end}}</select>
+</div>
+
+<fieldset{{if eq .Field "source"}} aria-invalid="true"{{end}}>
+<legend>Paper</legend>
+{{range .Sources}}<label><input type="radio" name="source" value="{{.Value}}"{{if .Chosen}} checked{{end}} required> {{.Words}}</label>
+{{end}}</fieldset>
+
+<fieldset{{if eq .Field "color"}} aria-invalid="true"{{end}}>
+<legend>Colour</legend>
+{{range .Colors}}<label><input type="radio" name="color" value="{{.Value}}"{{if .Chosen}} checked{{end}} required> {{.Words}}</label>
+{{end}}</fieldset>
+
+<div class="field">
+<label for="resolution">Resolution</label>
+<select id="resolution" name="resolution"{{if eq .Field "resolution"}} aria-invalid="true"{{end}}>
+{{range .Resolutions}}<option value="{{.Value}}"{{if .Chosen}} selected{{end}}>{{.Words}}</option>
+{{end}}</select>
+<p class="hint">300 dpi is usual for documents, 600 for photos. A scanner that doesn't offer it scans at the nearest it does, and says so.</p>
+</div>
+
+<fieldset{{if eq .Field "output"}} aria-invalid="true"{{end}}>
+<legend>It makes</legend>
+{{range .Makes}}<label><input type="radio" name="makes" value="{{.Value}}"{{if .Chosen}} checked{{end}} required> {{.Words}}</label>
+{{end}}</fieldset>
+
+<fieldset{{if eq .Field "languages"}} aria-invalid="true"{{end}}>
+<legend>A searchable PDF is read in</legend>
+{{range .Languages}}<label><input type="checkbox" name="languages" value="{{.Value}}"{{if .Chosen}} checked{{end}}> {{.Words}}</label>
+{{end}}<p class="hint">Only the languages its pages are in: each one more makes reading slower, and a little less sure.</p>
+</fieldset>
+
+<fieldset>
+<legend>Blank pages</legend>
+<label><input type="checkbox" name="leave_out_blank"{{if .LeaveOutBlank}} checked{{end}}> Leave out blank pages</label>
+<p class="hint">Such as the empty backs of one-sided sheets scanned on both sides. A page with any writing on it is kept.</p>
+</fieldset>
+
+<div class="field">
+<label for="folder">Folder</label>
+<input type="text" id="folder" name="folder" value="{{.Folder}}" placeholder="{{.ScansDir}}"{{if eq .Field "folder"}} aria-invalid="true" autofocus{{end}}>
+<p class="hint">Leave it empty to save in the scans folder, {{.ScansDir}}. ~/ is your home folder.</p>
+</div>
+
+<button type="submit">Scan</button>
+<a class="button quiet" href="/">Cancel</a>
+</form>
+{{end}}
+{{end}}

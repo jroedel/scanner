@@ -277,6 +277,10 @@ func TestTheGates(t *testing.T) {
 		{"scanning without the form token", req{method: "POST", path: "/scans", session: true, site: "same-origin", origin: "http://" + host, form: url.Values{}}, http.StatusForbidden},
 		{"scanning without the session", req{method: "POST", path: "/scans", site: "same-origin", origin: "http://" + host, form: f.token()}, http.StatusUnauthorized},
 		{"scanning, rebound name", req{method: "POST", path: "/scans", host: "evil.example:7470", session: true, site: "same-origin", form: f.token()}, http.StatusMisdirectedRequest},
+		{"the scan form with the session", req{method: "GET", path: "/scan/new?profile=document", session: true}, http.StatusOK},
+		{"the scan form without it", req{method: "GET", path: "/scan/new"}, http.StatusUnauthorized},
+		{"the scan form, rebound name", req{method: "GET", path: "/scan/new", host: "evil.example:7470", session: true}, http.StatusMisdirectedRequest},
+		{"the scan form for a profile that isn't there", req{method: "GET", path: "/scan/new?profile=nowhere", session: true}, http.StatusNotFound},
 		{"a scan's page without the session", req{method: "GET", path: "/scans/x"}, http.StatusUnauthorized},
 		{"a scan never made", req{method: "GET", path: "/scans/x", session: true}, http.StatusNotFound},
 		{"a scan's progress without the session", req{method: "GET", path: "/scans/status?id=x"}, http.StatusUnauthorized},
@@ -692,14 +696,14 @@ func TestAScanFromTheButtonToTheFolder(t *testing.T) {
 	srv.LoadFeeder(2)
 
 	home := f.get(t, "/")
-	for _, want := range []string{`name="profile" value="document"`, `name="profile" value="image"`,
+	for _, want := range []string{`name="profile" value="document"`, `name="profile" value="image"`, "Manual scan",
 		"Both sides of every sheet in the feeder, in grey, at 300 dpi, as a searchable PDF.", "into " + f.scans + "."} {
 		if !strings.Contains(home, want) {
 			t.Errorf("the Scan page lacks %q", want)
 		}
 	}
 
-	w := f.post(t, "/scans", url.Values{"profile": {"document"}})
+	w := f.post(t, "/scans", scanForm("document"))
 	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/scans/") {
 		t.Fatalf("pressing Document: %d %s\n%s", w.Code, w.Header().Get("Location"), w.Body)
 	}
@@ -757,6 +761,118 @@ func TestAScanFromTheButtonToTheFolder(t *testing.T) {
 	}
 }
 
+// scanForm is the scan form as the page sends it for a preset that came with
+// Scanner, its settings as they are shipped (docs/06).
+func scanForm(preset string) url.Values {
+	if preset == "image" {
+		return url.Values{"profile": {"image"}, "source": {"glass"}, "color": {"colour"}, "resolution": {"600"}, "makes": {"pictures"}}
+	}
+
+	return url.Values{"profile": {"document"}, "source": {"feeder-both-sides"}, "color": {"grey"}, "resolution": {"300"}, "makes": {"searchable-pdf"}, "languages": {"eng"}}
+}
+
+// A preset opens the scan form with its settings filled in, and Manual scan
+// opens it with the default's; the Scan button is the form's last control.
+func TestTheScanFormIsFilledInFromAPreset(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+	addFake(t, f)
+
+	doc := f.get(t, "/scan/new?profile=document")
+	for _, want := range []string{
+		"<h1>Document</h1>",
+		`name="source" value="feeder-both-sides" checked`,
+		`name="color" value="grey" checked`,
+		`<option value="300" selected>`,
+		`name="makes" value="searchable-pdf" checked`,
+		`name="profile" value="document"`,
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("the Document form lacks %q", want)
+		}
+	}
+
+	if i := strings.Index(doc, `<button type="submit">Scan</button>`); i < strings.LastIndex(doc, "<label") {
+		t.Error("the Scan button is not after every field")
+	}
+
+	img := f.get(t, "/scan/new?profile=image")
+	for _, want := range []string{`name="source" value="glass" checked`, `<option value="600" selected>`, `name="makes" value="pictures" checked`} {
+		if !strings.Contains(img, want) {
+			t.Errorf("the Image form lacks %q", want)
+		}
+	}
+
+	manual := f.get(t, "/scan/new")
+	for _, want := range []string{"<h1>Manual</h1>", `name="profile" value=""`, `name="source" value="feeder-both-sides" checked`} {
+		if !strings.Contains(manual, want) {
+			t.Errorf("the manual form lacks %q", want)
+		}
+	}
+}
+
+// What is changed on the form is for that scan: the saved profile is as it
+// was, and the scan is made as the form said.
+func TestAChangeOnTheScanFormIsForThatScanOnly(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+	srv := addFake(t, f)
+	srv.LoadFeeder(2)
+
+	form := scanForm("document")
+	form.Set("source", "feeder")
+	form.Set("makes", "pictures")
+
+	w := f.post(t, "/scans", form)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("scanning from the form: %d\n%s", w.Code, w.Body)
+	}
+
+	waitScan(t, f, strings.TrimPrefix(w.Header().Get("Location"), "/scans/"))
+
+	if entries, _ := os.ReadDir(f.scans); len(entries) != 2 || !strings.HasSuffix(entries[0].Name(), ".jpg") {
+		t.Errorf("a one-sided scan of two sheets as pictures made %v", entries)
+	}
+
+	if again := f.get(t, "/scan/new?profile=document"); !strings.Contains(again, `name="source" value="feeder-both-sides" checked`) || !strings.Contains(again, `name="makes" value="searchable-pdf" checked`) {
+		t.Error("the change was kept in the profile")
+	}
+}
+
+// A form that can't be scanned from comes back as typed, with what is wrong,
+// so that nothing has to be chosen again.
+func TestARefusedScanFormKeepsWhatWasTyped(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+	srv := addFake(t, f)
+	srv.LoadFeeder(1)
+
+	form := scanForm("image")
+	form.Set("resolution", "10")
+	form.Set("color", "grey")
+
+	w := f.post(t, "/scans", form)
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "Choose a resolution") ||
+		!strings.Contains(w.Body.String(), `name="color" value="grey" checked`) {
+		t.Fatalf("a resolution that can't be: %d\n%s", w.Code, w.Body)
+	}
+
+	// A scanner that says no, with the choices kept as well.
+	srv.LoadFeeder(0)
+
+	form = scanForm("document")
+	form.Set("source", "feeder")
+
+	w = f.post(t, "/scans", form)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "The feeder is empty.") ||
+		!strings.Contains(w.Body.String(), `name="source" value="feeder" checked`) {
+		t.Fatalf("an empty feeder: %d\n%s", w.Code, w.Body)
+	}
+}
+
 // A scanner that refuses says why on the Scan page, in words a person can
 // act on, and nothing is started.
 func TestAnEmptyFeederIsSaidOnTheScanPage(t *testing.T) {
@@ -766,13 +882,13 @@ func TestAnEmptyFeederIsSaidOnTheScanPage(t *testing.T) {
 	srv := addFake(t, f)
 	srv.LoadFeeder(0)
 
-	w := f.post(t, "/scans", url.Values{"profile": {"document"}})
+	w := f.post(t, "/scans", scanForm("document"))
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "The feeder is empty.") {
 		t.Fatalf("an empty feeder: %d\n%s", w.Code, w.Body)
 	}
 
 	if w := f.post(t, "/scans", url.Values{"profile": {"everything"}}); w.Code != http.StatusUnprocessableEntity {
-		t.Errorf("a preset that isn't one: %d", w.Code)
+		t.Errorf("a form with no settings: %d", w.Code)
 	}
 
 	if entries, _ := os.ReadDir(f.scans); len(entries) != 0 {
@@ -789,7 +905,7 @@ func TestCancelFromTheScanPage(t *testing.T) {
 	srv.LoadFeeder(3)
 	srv.NotReady(1000) // every page "not ready yet", for longer than it takes to press Cancel
 
-	w := f.post(t, "/scans", url.Values{"profile": {"document"}})
+	w := f.post(t, "/scans", scanForm("document"))
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("pressing Document: %d\n%s", w.Code, w.Body)
 	}
@@ -1009,7 +1125,7 @@ func TestAProfileThatStartsByItselfSaysSo(t *testing.T) {
 		t.Errorf("status: %s", status)
 	}
 
-	w = f.post(t, "/scans", url.Values{"profile": {"image"}})
+	w = f.post(t, "/scans", scanForm("image"))
 	id := strings.TrimPrefix(w.Header().Get("Location"), "/scans/")
 	waitScan(t, f, id)
 

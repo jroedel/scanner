@@ -51,6 +51,14 @@ profile or a setting, quit.
   scanner added, the default first, with whether it is ready and what is in
   its feeder, kept current by the page's script (doc 04, "Status"). A
   scan's own page counts its pages and offers Cancel (doc 05).
+  **Pressing a button opens the scan form** (Jeff, 11 Dec 2026), with every
+  setting of that profile filled in (scanner, paper, colour, resolution, what
+  it makes, languages, blank pages, folder), to be checked or changed; the
+  **Scan** button is the last thing on it. A **Manual scan** tile beside the
+  buttons opens the same form with the default profile's settings. What is
+  changed on the form is for that scan only: the profile is as it was, and
+  changing it is the Profiles page's job. A scan refused is said on the form,
+  with what was chosen kept.
 - **Scanners** (built): the added ones, each asked then and there whether
   it is still the one added, with rename, make default, remove, and accept a
   changed identity; those found on the network, each with **Add** and its

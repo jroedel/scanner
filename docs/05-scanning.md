@@ -28,6 +28,13 @@ reach, its identity changed) is said on the Scan page, and nothing is
 started. One scan at a time on a scanner; while one runs, Scanner neither
 closes for being idle nor restarts into an update.
 
+Built (manual scan, 11 Dec 2026): a scan starts from the settings on the
+scan form (doc 03), not from the saved profile: the profile gives the form
+its first values and its name, so a change made there, such as one-sided
+instead of both sides, applies to that scan only. The settings are checked as
+a profile's are (`profilebus.Check`). The feeder watch below starts a saved
+profile directly, with no form.
+
 ## Errors, in the person's words
 
 Feeder empty; paper jam; scanner busy (someone at its panel); asleep (woken

@@ -128,6 +128,7 @@ func New(cfg Config) (http.Handler, error) {
 		Desktop:    cfg.Desktop,
 		Context:    cfg.Context,
 		CloseAfter: cfg.CloseAfter,
+		FindOCR:    cfg.FindOCR,
 	})
 	if err != nil {
 		return nil, err
@@ -169,6 +170,7 @@ func New(cfg Config) (http.Handler, error) {
 	app := http.NewServeMux()
 	app.HandleFunc("GET /{$}", scan.Scan)
 	app.HandleFunc("GET "+scanapp.StatusPath, scan.Status)
+	app.HandleFunc("GET /scan/new", scan.NewScan)
 	app.HandleFunc("POST /scans", scan.Start)
 	app.HandleFunc("GET "+scanapp.ScanStatusPath, scan.ScanStatus)
 	app.HandleFunc("GET /scans/{id}", scan.Scanning)
