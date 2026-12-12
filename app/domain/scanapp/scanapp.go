@@ -8,11 +8,16 @@
 // and where its scans go. A person with no scanner is sent to Scanners to
 // add one.
 //
-// Pressing a button is a form post: the server asks the scanner to start,
-// which takes a second or a few (a scanner asleep is woken first), and then
-// sends the browser to that scan's own page, where its pages are counted as
-// they arrive, with Cancel. A scanner that refuses is said on the Scan page
-// itself, in scanbus's words ("The feeder is empty. Put the pages in…").
+// Pressing a button opens the scan form (NewScan), with that profile's
+// settings filled in, and a Manual scan tile opens it with the default's.
+// Pressing the form's Scan is a form post with whatever is on it: the
+// server asks the scanner to start, which takes a second or a few (a
+// scanner asleep is woken first), and then sends the browser to that scan's
+// own page, where its pages are counted as they arrive, with Cancel. What
+// was changed on the form is for that scan alone; the profile is untouched.
+// A scan refused, by Scanner or by the scanner, is said on the form itself,
+// in scanbus's words ("The feeder is empty. Put the pages in…"), with what
+// was chosen kept.
 //
 // Both pages are right without their scripts: the status of each scanner is
 // asked when the Scan page is made, and a scan's page reloads itself every
@@ -39,11 +44,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jroedel/scanner/app/sdk/choices"
 	"github.com/jroedel/scanner/app/sdk/page"
 	"github.com/jroedel/scanner/business/domain/profile/profilebus"
 	"github.com/jroedel/scanner/business/domain/scan/scanbus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/foundation/desktop"
+	"github.com/jroedel/scanner/foundation/ocr"
 )
 
 //go:embed templates
@@ -71,6 +78,10 @@ type Config struct {
 	// CloseAfter is the idle time, 0 for "keep it open": the feeder watch
 	// stops when the program closes, which the Scan page says.
 	CloseAfter time.Duration
+
+	// FindOCR finds Tesseract, to mark the languages it can't read yet on
+	// the scan form. Nil marks none.
+	FindOCR func(ctx context.Context) (ocr.Tesseract, error)
 }
 
 // App holds the handlers.
@@ -83,6 +94,10 @@ func New(cfg Config) (*App, error) {
 	}
 
 	if err := cfg.Render.Add("scanning", templates, "templates/scanning.html"); err != nil {
+		return nil, err
+	}
+
+	if err := cfg.Render.Add("newscan", templates, "templates/newscan.html"); err != nil {
 		return nil, err
 	}
 
@@ -246,22 +261,141 @@ func (a *App) scanners(ctx context.Context) ([]scannerView, error) {
 
 // --- a scan ---------------------------------------------------------------------
 
-// Start is a button pressed: start the scan, then go to its page.
-func (a *App) Start(w http.ResponseWriter, r *http.Request) {
-	p, err := a.cfg.Profiles.Profile(r.PostFormValue("profile"))
+// manualName is what a scan made from the form without a preset is called:
+// in its file's name, and among the last scans.
+const manualName = "Manual"
+
+// formView is the scan form: the settings it starts with, or those the
+// person typed that were refused, and the choices for each.
+type formView struct {
+	profilebus.Profile
+	Preset string // the profile's ID it was opened from, empty for a manual scan
+	Title  string
+
+	Scanners    []choices.Choice
+	Sources     []choices.Choice
+	Colors      []choices.Choice
+	Resolutions []choices.Choice
+	Makes       []choices.Choice
+	Languages   []choices.Choice
+	ScansDir    string
+
+	Error string
+	Field string
+}
+
+// NewScan is the scan form, filled in from a preset, or from the default
+// profile for a manual scan. Nothing is scanned until its Scan button is
+// pressed, and what is changed in it applies to that scan only.
+func (a *App) NewScan(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("profile")
+
+	if id == "" {
+		p, err := a.defaults()
+		if err != nil {
+			a.home(w, r, http.StatusInternalServerError, "Scanner couldn't read its profiles: "+err.Error())
+			return
+		}
+
+		a.form(w, r, http.StatusOK, "", manualName, p, "", "")
+
+		return
+	}
+
+	p, err := a.cfg.Profiles.Profile(id)
 	if err != nil {
-		a.home(w, r, http.StatusUnprocessableEntity, "That profile isn't there any more. Press one of the buttons below.")
+		a.home(w, r, http.StatusNotFound, "That profile isn't there any more. Press one of the buttons below.")
+		return
+	}
+
+	a.form(w, r, http.StatusOK, id, p.Name, p, "", "")
+}
+
+// defaults are the settings a manual scan starts with: the default
+// profile's, the first one shown.
+func (a *App) defaults() (profilebus.Profile, error) {
+	shown, err := a.cfg.Profiles.Shown()
+	if err != nil {
+		return profilebus.Profile{}, err
+	}
+
+	if len(shown) > 0 {
+		return shown[0], nil
+	}
+
+	p, _ := profilebus.Default(profilebus.DocumentID)
+
+	return p, nil
+}
+
+func (a *App) form(w http.ResponseWriter, r *http.Request, status int, preset, title string, p profilebus.Profile, problem, field string) {
+	scanners, _ := a.cfg.Scanners.Scanners()
+
+	v := formView{
+		Profile: p, Preset: preset, Title: title, ScansDir: a.cfg.Scans.Folder(),
+		Scanners:    choices.Scanners(scanners, p.Scanner),
+		Sources:     choices.Sources(p.Source),
+		Colors:      choices.Colors(p.Color),
+		Resolutions: choices.Resolutions(p.Resolution),
+		Makes:       choices.Makes(p),
+		Languages:   choices.Languages(r.Context(), a.cfg.FindOCR, p.Languages),
+		Error:       problem, Field: field,
+	}
+
+	a.cfg.Render.Render(w, r, status, "newscan", v)
+}
+
+// Start is the scan form's Scan button pressed: start a scan with the
+// settings on the form, then go to its page. The settings come from the
+// form and not from the saved profile, so a change made there applies to
+// this scan only; the profile is read for its name alone. A scan refused,
+// by Scanner or by the scanner, is said on the form with what was typed
+// kept, so that it can be fixed and pressed again.
+func (a *App) Start(w http.ResponseWriter, r *http.Request) {
+	preset := r.PostFormValue("profile")
+	name := manualName
+
+	if saved, err := a.cfg.Profiles.Profile(preset); preset != "" && err == nil {
+		name = saved.Name
+	} else {
+		preset = ""
+	}
+
+	res, _ := strconv.Atoi(r.PostFormValue("resolution"))
+
+	typed := profilebus.Profile{
+		Name:          name,
+		Scanner:       r.PostFormValue("scanner"),
+		Source:        profilebus.Source(r.PostFormValue("source")),
+		Color:         profilebus.Color(r.PostFormValue("color")),
+		Resolution:    res,
+		Languages:     r.PostForm["languages"],
+		Folder:        r.PostFormValue("folder"),
+		LeaveOutBlank: r.PostFormValue("leave_out_blank") == "on",
+	}
+
+	choices.ParseMakes(r.PostFormValue("makes"), &typed)
+
+	p, err := a.cfg.Profiles.Check(typed)
+	if err != nil {
+		if inv, ok := errors.AsType[profilebus.Invalid](err); ok {
+			a.form(w, r, http.StatusUnprocessableEntity, preset, name, typed, inv.Sentence, inv.Field)
+			return
+		}
+
+		a.form(w, r, http.StatusInternalServerError, preset, name, typed, "Scanner couldn't check the settings: "+err.Error(), "")
+
 		return
 	}
 
 	s, err := a.cfg.Scans.Start(a.cfg.Context, p)
 	if err != nil {
 		if inv, ok := errors.AsType[scanbus.Invalid](err); ok {
-			a.home(w, r, http.StatusConflict, inv.Sentence)
+			a.form(w, r, http.StatusConflict, preset, name, p, inv.Sentence, "")
 			return
 		}
 
-		a.home(w, r, http.StatusInternalServerError, "Scanner couldn't start the scan: "+err.Error())
+		a.form(w, r, http.StatusInternalServerError, preset, name, p, "Scanner couldn't start the scan: "+err.Error(), "")
 
 		return
 	}

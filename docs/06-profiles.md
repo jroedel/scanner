@@ -60,6 +60,15 @@ on which scanner and into which folder. The Profiles page changes them: edit
 (name, scanner, paper, colour, resolution, folder), move up and down, hide
 and show, new from this, delete (asked twice), and reset to defaults.
 
+## The scan form (Jeff, 11 Dec 2026)
+
+A profile is what fills the scan form: pressing its button opens the form
+with its settings, and the Scan button is on the form (doc 03). A **Manual
+scan** tile opens it with the default profile's. Settings changed on the
+form are for that scan only and never written to the profile; **JPEG
+only** for pictures, so no PNG choice (doc 07, "Images"). The form has every
+setting but a name and "start by itself".
+
 ## Open questions
 
 1. The preloaded values above: right?
@@ -67,3 +76,7 @@ and show, new from this, delete (asked twice), and reset to defaults.
    changed and hidden, never deleted (Jeff, 5 Dec 2026).
 3. Profiles per computer only, or exported/imported? **Per computer for
    now**; export and import later, if wanted (Jeff, 5 Dec 2026).
+4. Scanning with a profile is now two presses, the profile and then Scan,
+   so that its settings can be checked (Jeff, 11 Dec 2026). A profile that
+   starts by itself (doc 05) still starts with none. If two presses prove
+   too many for the usual document, a profile could choose to scan at once.

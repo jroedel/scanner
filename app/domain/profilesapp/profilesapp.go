@@ -19,14 +19,13 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 
 	"context"
+	"github.com/jroedel/scanner/app/sdk/choices"
 	"github.com/jroedel/scanner/app/sdk/page"
 	"github.com/jroedel/scanner/business/domain/profile/profilebus"
 	"github.com/jroedel/scanner/business/domain/scanner/scannerbus"
 	"github.com/jroedel/scanner/foundation/ocr"
-	"time"
 )
 
 //go:embed templates
@@ -101,7 +100,7 @@ func (a *App) list(w http.ResponseWriter, r *http.Request, status int, problem s
 	for i, p := range list {
 		v.Profiles = append(v.Profiles, rowView{
 			Profile: p, Words: p.Describe(),
-			Scanner: scannerName(scanners, p.Scanner),
+			Scanner: choices.ScannerName(scanners, p.Scanner, "no scanner added yet"),
 			Folder:  folder(p, a.cfg.ScansDir),
 			First:   i == first, Top: i == 0, Bottom: i == len(list)-1,
 		})
@@ -179,21 +178,16 @@ func (a *App) fail(w http.ResponseWriter, r *http.Request, err error) {
 
 // --- one profile ----------------------------------------------------------------
 
-type choice struct {
-	Value, Words string
-	Chosen       bool
-}
-
 type editView struct {
 	profilebus.Profile
 	Preloaded bool
 
-	Scanners    []choice
-	Sources     []choice
-	Colors      []choice
-	Resolutions []choice
-	Makes       []choice
-	Languages   []choice
+	Scanners    []choices.Choice
+	Sources     []choices.Choice
+	Colors      []choices.Choice
+	Resolutions []choices.Choice
+	Makes       []choices.Choice
+	Languages   []choices.Choice
 	ScansDir    string
 
 	Error string
@@ -232,14 +226,7 @@ func (a *App) Save(w http.ResponseWriter, r *http.Request) {
 
 	// One choice on the form, two settings: what it makes, and whether a
 	// PDF is read.
-	switch r.PostFormValue("makes") {
-	case makesSearchable:
-		p.Output, p.OCR = profilebus.PDF, true
-	case makesPDF:
-		p.Output = profilebus.PDF
-	case makesPictures:
-		p.Output = profilebus.Pictures
-	}
+	choices.ParseMakes(r.PostFormValue("makes"), &p)
 
 	_, err := a.cfg.Profiles.Save(p)
 	if inv, ok := errors.AsType[profilebus.Invalid](err); ok {
@@ -265,106 +252,17 @@ func (a *App) edit(w http.ResponseWriter, r *http.Request, status int, p profile
 
 	scanners, _ := a.cfg.Scanners.Scanners()
 
-	v.Scanners = append(v.Scanners, choice{Value: "", Words: "The default scanner (" + scannerName(scanners, "") + ")", Chosen: p.Scanner == ""})
-	for _, s := range scanners {
-		v.Scanners = append(v.Scanners, choice{Value: s.ID, Words: s.Name, Chosen: s.ID == p.Scanner})
-	}
-
-	for _, s := range profilebus.Sources {
-		v.Sources = append(v.Sources, choice{Value: string(s), Words: profilebus.SourceWords[s], Chosen: s == p.Source})
-	}
-
-	for _, c := range profilebus.Colors {
-		// "grey" in a sentence, "Grey" as a choice of its own.
-		w := profilebus.ColorWords[c]
-		v.Colors = append(v.Colors, choice{Value: string(c), Words: strings.ToUpper(w[:1]) + w[1:], Chosen: c == p.Color})
-	}
-
-	// The resolutions a form offers, and the profile's own if it is
-	// another (written in the file by hand), so that saving keeps it.
-	res := slices.Clone(profilebus.Resolutions)
-	if p.Resolution > 0 && !slices.Contains(res, p.Resolution) {
-		res = append(res, p.Resolution)
-		slices.Sort(res)
-	}
-
-	for _, n := range res {
-		v.Resolutions = append(v.Resolutions, choice{Value: strconv.Itoa(n), Words: strconv.Itoa(n) + " dpi", Chosen: n == p.Resolution})
-	}
-
-	makes := makesPictures
-	if p.Output == profilebus.PDF {
-		makes = map[bool]string{true: makesSearchable, false: makesPDF}[p.OCR]
-	}
-
-	for _, m := range []choice{
-		{Value: makesSearchable, Words: "A searchable PDF: one file, its text read so it can be searched and copied"},
-		{Value: makesPDF, Words: "A PDF: one file, the pages as pictures"},
-		{Value: makesPictures, Words: "A picture a page, as the scanner sends it (JPEG)"},
-	} {
-		m.Chosen = m.Value == makes
-		v.Makes = append(v.Makes, m)
-	}
-
-	v.Languages = a.languages(r.Context(), p.Languages)
+	v.Scanners = choices.Scanners(scanners, p.Scanner)
+	v.Sources = choices.Sources(p.Source)
+	v.Colors = choices.Colors(p.Color)
+	v.Resolutions = choices.Resolutions(p.Resolution)
+	v.Makes = choices.Makes(p)
+	v.Languages = choices.Languages(r.Context(), a.cfg.FindOCR, p.Languages)
 
 	a.cfg.Render.Render(w, r, status, "profile", v)
 }
 
-// The form's values for what a profile makes.
-const (
-	makesSearchable = "searchable-pdf"
-	makesPDF        = "pdf"
-	makesPictures   = "pictures"
-)
-
-// languages are the languages a form offers to read a PDF in: the default
-// three, those Tesseract has, and any the profile names; each marked when
-// Tesseract can't read it yet. The profile's own first, in its order.
-func (a *App) languages(ctx context.Context, chosen []string) []choice {
-	var tess ocr.Tesseract
-	if a.cfg.FindOCR != nil {
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		tess, _ = a.cfg.FindOCR(ctx)
-		cancel()
-	}
-
-	codes := slices.Clone(chosen)
-	for _, l := range slices.Concat(profilebus.DefaultLanguages, tess.Languages) {
-		if !slices.Contains(codes, l) {
-			codes = append(codes, l)
-		}
-	}
-
-	out := make([]choice, 0, len(codes))
-	for _, l := range codes {
-		words := ocr.Name(l)
-		if tess.Path != "" && !tess.Has(l) {
-			words += " (not installed: Settings says how to add it)"
-		}
-
-		out = append(out, choice{Value: l, Words: words, Chosen: slices.Contains(chosen, l)})
-	}
-
-	return out
-}
-
 // --- small things ---------------------------------------------------------------
-
-// scannerName is the scanner id's name, or the default scanner's when id is
-// empty, or "no scanner yet".
-func scannerName(list []scannerbus.Scanner, id string) string {
-	want := func(s scannerbus.Scanner) bool { return s.Default }
-	if id != "" {
-		want = func(s scannerbus.Scanner) bool { return s.ID == id }
-	}
-
-	if i := slices.IndexFunc(list, want); i >= 0 {
-		return list[i].Name
-	}
-
-	return "no scanner added yet"
-}
 
 func folder(p profilebus.Profile, scans string) string {
 	if p.Folder != "" {

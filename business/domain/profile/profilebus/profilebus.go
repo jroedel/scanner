@@ -527,6 +527,62 @@ func (b *Business) valid(p Profile, list []Profile) (Profile, error) {
 		return p, Invalid{"name", "Another profile is called " + p.Name + ". Choose another name."}
 	}
 
+	p, err := settings(p)
+	if err != nil {
+		return p, err
+	}
+
+	if p.StartWhenLoaded {
+		if p.Source == Glass {
+			return p, Invalid{"start", "Only a profile that scans from the feeder can start when paper is put in it."}
+		}
+
+		// One per scanner, or two scans would race for the same paper.
+		// Profiles naming the default scanner in two ways ("the default"
+		// and its name) can't be told apart here; the watch takes the
+		// first of them (scanbus, Watch).
+		if i := slices.IndexFunc(list, func(q Profile) bool {
+			return q.ID != p.ID && q.StartWhenLoaded && q.Scanner == p.Scanner
+		}); i >= 0 {
+			return p, Invalid{"start", list[i].Name + " already starts by itself when paper is put in that scanner's feeder. Turn it off there first."}
+		}
+	}
+
+	folder, err := b.folder(p.Folder)
+	if err != nil {
+		return p, err
+	}
+
+	p.Folder = folder
+
+	return p, nil
+}
+
+// Check validates the settings of a scan made once, from the scan form, and
+// tidies them: the folder written "~/Scans" is made absolute. It is what
+// Save asks of a profile except for what only a saved profile has: a name
+// of its own, and starting by itself. Nothing is saved.
+func (b *Business) Check(p Profile) (Profile, error) {
+	p, err := settings(p)
+	if err != nil {
+		return p, err
+	}
+
+	p.StartWhenLoaded, p.Hidden = false, false
+
+	folder, err := b.folder(p.Folder)
+	if err != nil {
+		return p, err
+	}
+
+	p.Folder = folder
+
+	return p, nil
+}
+
+// settings checks what is scanned, how and what it makes: everything but
+// the name, the folder and starting by itself.
+func settings(p Profile) (Profile, error) {
 	if !slices.Contains(Sources, p.Source) {
 		return p, Invalid{"source", "Choose where the paper goes: the glass or the feeder."}
 	}
@@ -565,29 +621,6 @@ func (b *Business) valid(p Profile, list []Profile) (Profile, error) {
 	if p.Resolution < 50 || p.Resolution > 2400 {
 		return p, Invalid{"resolution", "Choose a resolution between 50 and 2400 dpi; 300 is usual for documents."}
 	}
-
-	if p.StartWhenLoaded {
-		if p.Source == Glass {
-			return p, Invalid{"start", "Only a profile that scans from the feeder can start when paper is put in it."}
-		}
-
-		// One per scanner, or two scans would race for the same paper.
-		// Profiles naming the default scanner in two ways ("the default"
-		// and its name) can't be told apart here; the watch takes the
-		// first of them (scanbus, Watch).
-		if i := slices.IndexFunc(list, func(q Profile) bool {
-			return q.ID != p.ID && q.StartWhenLoaded && q.Scanner == p.Scanner
-		}); i >= 0 {
-			return p, Invalid{"start", list[i].Name + " already starts by itself when paper is put in that scanner's feeder. Turn it off there first."}
-		}
-	}
-
-	folder, err := b.folder(p.Folder)
-	if err != nil {
-		return p, err
-	}
-
-	p.Folder = folder
 
 	return p, nil
 }
