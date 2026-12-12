@@ -58,6 +58,29 @@ still encrypted, where the scanner's other offer, plain HTTP, has neither.
 A scanner that refuses even that is said to have answered and refused,
 not to be unreachable.
 
+## What the models seen do
+
+Read-only (a GET of the capabilities and the status, and a TLS handshake;
+never a scan), 12 Dec 2026; the capture is in `foundation/escl/testdata`, with
+invented values for what identifies it.
+
+- **HP OfficeJet Pro 9010** (the development scanner until 12 Dec 2026): TLS
+  1.2 with DHE or RSA key exchange only; reports Stopped and `ScannerAdfJam`
+  whenever its feeder is empty while its printhead is faulty.
+- **HP Color LaserJet Pro MFP M479fdw** (announced as "M478f-9f"): eSCL 2.63,
+  over HTTP on 8080 and HTTPS on 443, both announced; **TLS 1.2 with DHE or
+  RSA key exchange only, and no ECDHE**, so the RSA fallback above is for
+  HP's scanners and not for one device; its certificate expired in 2010, which
+  the pin doesn't mind. The glass scans to 1200 dpi, its feeder to 300; one
+  setting profile per way in (three colours, JPEG, PDF and
+  `application/octet-stream`, each format listed both as `DocumentFormat` and
+  `DocumentFormatExt`); width letter's (2550), the glass A4 long (3508) and
+  the feeder legal long (4200); duplex feeder of 50 sheets; at rest
+  `Idle` and `ScannerAdfEmpty`.
+
+Not known until a scan is made by a person: whether the feeder crops a
+letter or A4 sheet to its length when the job asks for 4200 (doc 05, open question 5), and whether black and white comes as a JPEG.
+
 ## Status
 
 From `ScannerStatus`: ready, busy, asleep, unreachable, and the feeder

@@ -54,6 +54,7 @@ type Server struct {
 	notESCL  bool
 	noUUID   bool
 	simplex  bool
+	caps     []byte // a capabilities document to serve instead of the invented one
 	requests []string
 
 	sheets    int          // sheets in the feeder
@@ -181,6 +182,13 @@ func (s *Server) Blanks(pages ...int) {
 // it comes, as a feeder pulling the next sheet does.
 func (s *Server) NotReady(times int) { s.mu.Lock(); s.notReady = times; s.mu.Unlock() }
 
+// UseCapabilities makes the fake answer ScannerCapabilities with doc, a
+// document captured from a real scanner (invented values put in place of its
+// address, UUID and serial number first: the repository is public), so that
+// what Scanner does with a real scanner's offer is tested and not only with
+// the fake's own. What it then scans is still the fake's invented pages.
+func (s *Server) UseCapabilities(doc []byte) { s.mu.Lock(); s.caps = doc; s.mu.Unlock() }
+
 // Settings is every ScanSettings document it was sent, as sent.
 func (s *Server) Settings() []string {
 	s.mu.Lock()
@@ -208,7 +216,7 @@ func (s *Server) Requests() []string {
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.requests = append(s.requests, r.Method+" "+r.URL.Path)
-	state, adf, asleep, notESCL := s.state, s.adf, s.asleep, s.notESCL
+	state, adf, asleep, notESCL, doc := s.state, s.adf, s.asleep, s.notESCL, s.caps
 	uuid, duplex := UUID, !s.simplex
 	if s.noUUID {
 		uuid = ""
@@ -238,6 +246,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 
 	switch r.URL.Path {
 	case "/eSCL/ScannerCapabilities":
+		if doc != nil {
+			w.Write(doc)
+			return
+		}
+
 		capabilities.Execute(w, struct {
 			Model, UUID string
 			Duplex      bool

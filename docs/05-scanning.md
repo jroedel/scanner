@@ -70,3 +70,10 @@ pages, never a real scanner (`CLAUDE.md`, section 6).
    came, or keep nothing, as Cancel does?~~ **Keep them** and say so ("The 3
    pages that came before it are saved"), as the profile makes them (Jeff, 5
    Dec 2026): a person can put the rest in and scan again.
+5. A job asks for the scanner's largest area, 14 inches long from the
+   M479fdw's feeder. Does a feeder crop a letter or A4 sheet to its own
+   length, or hand back a legal-length page with white at the bottom? Needs
+   one real scan of a letter sheet and its page size (doc 04, "What the
+   models seen do"); if it doesn't crop, the region should come from the
+   paper size.
+
