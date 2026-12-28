@@ -50,7 +50,8 @@ profile or a setting, quit.
   06), each saying what it scans, on which scanner and into which folder; the last scans this run, each with Open and Show in folder; each
   scanner added, the default first, with whether it is ready and what is in
   its feeder, kept current by the page's script (doc 04, "Status"). A
-  scan's own page counts its pages and offers Cancel (doc 05).
+  scan's own page counts its pages and offers Cancel, and Scan again once
+  it is over (doc 05).
   **Pressing a button opens the scan form** (Jeff, 11 Dec 2026), with every
   setting of that profile filled in (scanner, paper, colour, resolution, what
   it makes, languages, blank pages, folder), to be checked or changed; the

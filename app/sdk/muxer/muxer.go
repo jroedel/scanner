@@ -175,6 +175,7 @@ func New(cfg Config) (http.Handler, error) {
 	app.HandleFunc("GET "+scanapp.ScanStatusPath, scan.ScanStatus)
 	app.HandleFunc("GET /scans/{id}", scan.Scanning)
 	app.HandleFunc("POST /scans/{id}/cancel", scan.Cancel)
+	app.HandleFunc("POST /scans/{id}/again", scan.Again)
 	app.HandleFunc("POST /scans/{id}/open", scan.Open)
 	app.HandleFunc("POST /scans/{id}/show", scan.Show)
 	app.HandleFunc("GET /scanners", scanners.Scanners)

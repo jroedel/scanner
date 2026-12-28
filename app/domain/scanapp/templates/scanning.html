@@ -34,6 +34,13 @@
 </form>
 {{end}}
 </section>
-{{if not .Running}}<p><a class="button quiet" href="/">Scan again</a></p>{{end}}
+{{if not .Running}}
+<form method="post" action="/scans/{{.ID}}/again" class="inline">
+<input type="hidden" name="form_token" value="{{$.FormToken}}">
+<button type="submit">Scan again</button>
+</form>
+<a class="button quiet" href="/">Scan something else</a>
+<p class="hint">{{.Next}} Scan again uses the same settings and saves a new file: {{.Settings}}</p>
+{{end}}
 {{end}}
 {{end}}

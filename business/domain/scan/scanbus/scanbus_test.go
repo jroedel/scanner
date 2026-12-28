@@ -494,6 +494,46 @@ func TestOneScanAtATimeOnAScanner(t *testing.T) {
 	}
 }
 
+// Again is on the scanner the first scan used, whatever is the default now,
+// and on a scan still running it starts nothing.
+func TestAgainKeepsTheScannerAndNeverDoubles(t *testing.T) {
+	var g gated
+	h := setup(t, func(e scanbus.ESCL) scanbus.ESCL { g = gated{ESCL: e, gate: make(chan struct{})}; return g })
+
+	first, err := h.bus.Start(t.Context(), image)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if same, err := h.bus.Again(t.Context(), first.ID); err != nil || same.ID != first.ID {
+		t.Fatalf("again while it runs: %+v, %v", same, err)
+	}
+
+	close(g.gate)
+	h.wait(t, first.ID)
+
+	// Another scanner is the default now.
+	h.list.list[0].Default = false
+	h.list.list = append(h.list.list, scannerbus.Scanner{ID: "hall", Name: "Hall", URL: "http://192.0.2.1", Default: true})
+
+	second, err := h.bus.Again(t.Context(), first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if second.ID == first.ID || second.Scanner != "Office" || second.Profile != "Image" {
+		t.Fatalf("again: %+v", second)
+	}
+
+	if s := h.wait(t, second.ID); s.State != scanbus.Done {
+		t.Fatalf("over: %+v", s)
+	}
+
+	if _, err := h.bus.Again(t.Context(), "nowhere"); !errors.Is(err, scanbus.ErrNotFound) {
+		t.Fatalf("a scan never made: %v", err)
+	}
+}
+
 func TestASecondScanInTheSameMinuteDoesNotReplaceTheFirst(t *testing.T) {
 	h := setup(t, nil)
 

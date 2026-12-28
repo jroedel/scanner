@@ -35,6 +35,19 @@ instead of both sides, applies to that scan only. The settings are checked as
 a profile's are (`profilebus.Check`). The feeder watch below starts a saved
 profile directly, with no form.
 
+## Scan again (Jeff, 28 Dec 2026)
+
+A scan that is over, whether done, stopped or cancelled, offers **Scan
+again** on its page: one press repeats it with exactly the settings it was
+started with, on the same scanner, with no form between. It is for the glass
+above all, where each page is a scan of its own; it is there for the feeder
+too. What was changed on the scan form is repeated as well, and a profile or
+default scanner changed since makes no difference. Each repeat makes files of
+its own. A refusal (feeder empty) is said on that same page, with the button
+still there. **Scan something else** goes back to the Scan page. Scans are
+remembered while Scanner runs, the last ten, so an older one can't be
+repeated.
+
 ## Paper size (Jeff, 12 Dec 2026)
 
 A scanner given more than the sheet hands back all of it. An HP Color
@@ -109,3 +122,5 @@ pages, never a real scanner (`CLAUDE.md`, section 6).
 5. ~~A job asks for the scanner's largest area, 14 inches long from the
    M479fdw's feeder. Does a feeder crop a letter sheet to its own length?~~
    **No**: it returns 14 inches. See "Paper size" (Jeff, 12 Dec 2026).
+6. Should several pages from the glass go into one PDF ("add another page")?
+   Scan again makes a file for each.

@@ -129,6 +129,11 @@ type Scan struct {
 	Scanner string // the scanner's name
 	Folder  string // where its files go
 
+	// Settings is what it was started with, for Again: the form's, which
+	// may differ from the saved profile's, on the scanner it really used,
+	// so that a default changed since doesn't send the repeat elsewhere.
+	Settings profilebus.Profile
+
 	State   State
 	Step    Step     // while scanning: what it is doing
 	Pages   int      // received so far
@@ -235,11 +240,15 @@ func (b *Business) Start(ctx context.Context, p profilebus.Profile) (Scan, error
 		return Scan{}, err
 	}
 
+	settings := p
+	settings.Scanner = s.ID
+	settings.Languages = slices.Clone(p.Languages)
+
 	runCtx, cancel := context.WithCancel(ctx)
 	r := &running{
 		scan: Scan{
 			ID: strings.ToLower(rand.Text()[:10]), Profile: p.Name, Scanner: s.Name, Folder: cmp.Or(p.Folder, b.cfg.Folder),
-			State: Scanning, Notes: notes, Started: b.cfg.Now(),
+			Settings: settings, State: Scanning, Notes: notes, Started: b.cfg.Now(),
 		},
 		cancel: cancel,
 	}
@@ -263,6 +272,21 @@ func (b *Business) Start(ctx context.Context, p profilebus.Profile) (Scan, error
 	}()
 
 	return snapshot, nil
+}
+
+// Again starts a new scan with exactly the settings scan id was started
+// with, however that one ended, and even if its profile was changed or
+// deleted since: the next page on the glass, or the next pile in the feeder.
+// It makes files of its own; the first scan's are left as they are. Pressed
+// on a scan still running (a page left open in another tab), it starts
+// nothing and gives that scan.
+func (b *Business) Again(ctx context.Context, id string) (Scan, error) {
+	s, err := b.Scan(id)
+	if err != nil || s.State == Scanning {
+		return s, err
+	}
+
+	return b.Start(ctx, s.Settings)
 }
 
 // scanner is the scanner asked for, or the default.

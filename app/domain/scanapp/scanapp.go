@@ -19,6 +19,10 @@
 // in scanbus's words ("The feeder is empty. Put the pages in…"), with what
 // was chosen kept.
 //
+// A scan that is over offers Scan again on its page: the same settings, on
+// the same scanner, with no form between (Again). It is for the glass above
+// all, where every page is a scan of its own.
+//
 // Both pages are right without their scripts: the status of each scanner is
 // asked when the Scan page is made, and a scan's page reloads itself every
 // few seconds while it runs (a <noscript> refresh). The scripts make them
@@ -406,6 +410,26 @@ func (a *App) Start(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/scans/"+s.ID, http.StatusSeeOther)
 }
 
+// Again is a finished scan's Scan again button: the same scan once more,
+// then its page. A refusal is said on the page the button is on, rather than
+// on the form, so that once the feeder is loaded the button is still there to
+// press.
+func (a *App) Again(w http.ResponseWriter, r *http.Request) {
+	s, err := a.cfg.Scans.Again(a.cfg.Context, r.PathValue("id"))
+	if err == nil {
+		http.Redirect(w, r, "/scans/"+s.ID, http.StatusSeeOther)
+		return
+	}
+
+	if inv, ok := errors.AsType[scanbus.Invalid](err); ok {
+		a.scanning(w, r, http.StatusConflict, inv.Sentence)
+		return
+	}
+
+	// A scan not remembered comes this way too: scanning answers it.
+	a.scanning(w, r, http.StatusInternalServerError, "Scanner couldn't start the scan: "+err.Error())
+}
+
 type fileView struct {
 	Index int
 	Name  string
@@ -425,7 +449,9 @@ type scanSummary struct {
 
 type scanningView struct {
 	scanSummary
-	Error string
+	Settings string // what Scan again repeats
+	Next     string // what to do with the paper before pressing it
+	Error    string
 }
 
 // Scanning is a scan's own page.
@@ -442,7 +468,14 @@ func (a *App) scanning(w http.ResponseWriter, r *http.Request, status int, probl
 		return
 	}
 
-	a.cfg.Render.Render(w, r, status, "scanning", scanningView{scanSummary: summary(s), Error: problem})
+	next := "Put the next pages in the feeder first."
+	if s.Settings.Source == profilebus.Glass {
+		next = "Put the next page on the glass first."
+	}
+
+	a.cfg.Render.Render(w, r, status, "scanning", scanningView{
+		scanSummary: summary(s), Settings: s.Settings.Describe(), Next: next, Error: problem,
+	})
 }
 
 // scanJSON is how a scan is going, for its page's script.

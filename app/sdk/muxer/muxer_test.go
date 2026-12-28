@@ -285,6 +285,10 @@ func TestTheGates(t *testing.T) {
 		{"a scan never made", req{method: "GET", path: "/scans/x", session: true}, http.StatusNotFound},
 		{"a scan's progress without the session", req{method: "GET", path: "/scans/status?id=x"}, http.StatusUnauthorized},
 		{"cancelling a scan from another website", req{method: "POST", path: "/scans/x/cancel", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"repeating a scan from another website", req{method: "POST", path: "/scans/x/again", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
+		{"repeating a scan without the form token", req{method: "POST", path: "/scans/x/again", session: true, site: "same-origin", origin: "http://" + host, form: url.Values{}}, http.StatusForbidden},
+		{"repeating a scan without the session", req{method: "POST", path: "/scans/x/again", site: "same-origin", origin: "http://" + host, form: f.token()}, http.StatusUnauthorized},
+		{"repeating a scan never made", req{method: "POST", path: "/scans/x/again", session: true, site: "same-origin", origin: "http://" + host, form: f.token()}, http.StatusNotFound},
 		{"opening a scan from another website", req{method: "POST", path: "/scans/x/open", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
 		{"showing a scan from another website", req{method: "POST", path: "/scans/x/show", session: true, site: "cross-site", origin: "https://evil.example", form: f.token()}, http.StatusForbidden},
 		{"opening a scan without the session", req{method: "POST", path: "/scans/x/open", site: "same-origin", origin: "http://" + host, form: f.token()}, http.StatusUnauthorized},
@@ -840,6 +844,95 @@ func TestAChangeOnTheScanFormIsForThatScanOnly(t *testing.T) {
 
 	if again := f.get(t, "/scan/new?profile=document"); !strings.Contains(again, `name="paper" value="letter-or-longer" checked`) || !strings.Contains(again, `name="source" value="feeder-both-sides" checked`) || !strings.Contains(again, `name="makes" value="searchable-pdf" checked`) {
 		t.Error("the change was kept in the profile")
+	}
+}
+
+// pressAgain presses Scan again on a finished scan's page. A scan is over a
+// moment before its scanner is free, which a person never sees and a test
+// does, so "already scanning" is pressed again.
+func pressAgain(t *testing.T, f *fixture, id string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if w := f.post(t, "/scans/"+id+"/again", url.Values{}); !strings.Contains(w.Body.String(), "is already scanning") {
+			return w
+		}
+	}
+
+	t.Fatal("the scanner was never free again")
+
+	return nil
+}
+
+// Scan again on a finished scan's page repeats it as the form had it, not as
+// the profile has it, into a file of its own.
+func TestScanAgainRepeatsTheScan(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+	srv := addFake(t, f)
+
+	form := scanForm("image")
+	form.Set("color", "grey")
+	form.Set("resolution", "200")
+
+	w := f.post(t, "/scans", form)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("scanning from the form: %d\n%s", w.Code, w.Body)
+	}
+
+	first := strings.TrimPrefix(w.Header().Get("Location"), "/scans/")
+	waitScan(t, f, first)
+
+	page := f.get(t, "/scans/"+first)
+	for _, want := range []string{`action="/scans/` + first + `/again"`, "Put the next page on the glass first.", "From the glass, in grey, at 200 dpi"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the scan's page lacks %q:\n%s", want, page)
+		}
+	}
+
+	w = pressAgain(t, f, first)
+
+	second := strings.TrimPrefix(w.Header().Get("Location"), "/scans/")
+	if w.Code != http.StatusSeeOther || second == first {
+		t.Fatalf("Scan again: %d %s\n%s", w.Code, w.Header().Get("Location"), w.Body)
+	}
+
+	if status := waitScan(t, f, second); !strings.Contains(status, `"state":"done"`) {
+		t.Fatalf("the repeat: %s", status)
+	}
+
+	if sent := srv.Settings(); len(sent) != 2 || sent[0] != sent[1] {
+		t.Errorf("the scanner was asked for something else:\n%s", strings.Join(sent, "\n"))
+	}
+
+	if entries, _ := os.ReadDir(f.scans); len(entries) != 2 {
+		t.Errorf("two scans made %v", entries)
+	}
+}
+
+// Scan again with nothing in the feeder says so on the same page, where the
+// button still is.
+func TestScanAgainRefusedKeepsTheButton(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+	srv := addFake(t, f)
+	srv.LoadFeeder(1)
+
+	w := f.post(t, "/scans", scanForm("document"))
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("pressing Document: %d\n%s", w.Code, w.Body)
+	}
+
+	id := strings.TrimPrefix(w.Header().Get("Location"), "/scans/")
+	waitScan(t, f, id)
+	srv.LoadFeeder(0)
+
+	w = pressAgain(t, f, id)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "The feeder is empty.") ||
+		!strings.Contains(w.Body.String(), "/scans/"+id+"/again") {
+		t.Fatalf("an empty feeder: %d\n%s", w.Code, w.Body)
 	}
 }
 
