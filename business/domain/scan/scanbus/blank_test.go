@@ -118,7 +118,7 @@ func TestOneSideAllBlankSaysToTurnThePaperOver(t *testing.T) {
 		t.Fatalf("over: %+v", s)
 	}
 
-	if !slices.Contains(s.Notes, "Every page looked blank, so all were kept. If the paper went in the other way up, turn it over and press Image again.") {
+	if !slices.Contains(s.Notes, "Every page looked blank, so all were kept. If the paper went in the other way up, turn it over and press Scan again.") {
 		t.Fatalf("notes %q", s.Notes)
 	}
 }

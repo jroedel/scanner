@@ -44,7 +44,10 @@ above all, where each page is a scan of its own; it is there for the feeder
 too. What was changed on the scan form is repeated as well, and a profile or
 default scanner changed since makes no difference. Each repeat makes files of
 its own. A refusal (feeder empty) is said on that same page, with the button
-still there. **Scan something else** goes back to the Scan page. Scans are
+still there; reloading that page never starts a scan. Pressed twice, it
+starts one scan. Where a profile starts by itself when that feeder is loaded
+(below), the page says so, since loading the paper would start that profile
+with its own settings. **Scan something else** goes back to the Scan page. Scans are
 remembered while Scanner runs, the last ten, so an older one can't be
 repeated.
 

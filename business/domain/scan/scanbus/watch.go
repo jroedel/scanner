@@ -76,7 +76,7 @@ func (w *watcher) round(ctx context.Context) {
 	watched := map[string]bool{}
 
 	for _, p := range list {
-		if !p.StartWhenLoaded || p.Source == profilebus.Glass {
+		if !watches(p) {
 			continue
 		}
 
@@ -124,6 +124,28 @@ func (w *watcher) round(ctx context.Context) {
 			delete(w.seen, id)
 		}
 	}
+}
+
+// watches reports whether p starts by itself. The glass never does, whatever
+// a config file written by hand says.
+func watches(p profilebus.Profile) bool {
+	return p.StartWhenLoaded && p.Source != profilebus.Glass
+}
+
+// WatchedBy is which of the profiles shown starts when paper is put in the
+// feeder of scanner id: the first, as the watch takes them.
+func (b *Business) WatchedBy(shown []profilebus.Profile, id string) (profilebus.Profile, bool) {
+	for _, p := range shown {
+		if !watches(p) {
+			continue
+		}
+
+		if s, err := b.scanner(p.Scanner); err == nil && s.ID == id {
+			return p, true
+		}
+	}
+
+	return profilebus.Profile{}, false
 }
 
 // scanning reports whether a scan is running, or starting, on scanner id.

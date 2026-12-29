@@ -335,7 +335,7 @@ func TestAnEmptyFeederIsSaidBeforeAnyJob(t *testing.T) {
 	h.fake.LoadFeeder(0)
 
 	_, err := h.bus.Start(t.Context(), document)
-	invalid(t, err, "The feeder is empty. Put the pages in Office's feeder, then press Document again.")
+	invalid(t, err, "The feeder is empty. Put the pages in Office's feeder, then press Scan again.")
 
 	if slices.Contains(h.fake.Requests(), "POST /eSCL/ScanJobs") {
 		t.Fatal("a job was sent to a scanner with nothing in its feeder")
@@ -377,7 +377,7 @@ func TestAScannerThatStaysBusyIsSaidToBe(t *testing.T) {
 	r.refusals.Store(100)
 
 	_, err := h.bus.Start(t.Context(), image)
-	invalid(t, err, "Office is busy: someone may be using it at its panel. Press Image again when it's free.")
+	invalid(t, err, "Office is busy: someone may be using it at its panel. Press Scan again when it's free.")
 
 	if got := r.tries.Load(); got != 3 {
 		t.Fatalf("asked %d times, want 3", got)
@@ -404,7 +404,7 @@ func TestAJamKeepsThePagesThatCameAndSaysWhere(t *testing.T) {
 		t.Fatalf("over: %+v", s)
 	}
 
-	want := "Paper jammed in the feeder after page 2. Clear it, put the rest of the pages in, and press Document again. The 2 pages that came before it are saved."
+	want := "Paper jammed in the feeder after page 2. Clear it, put the rest of the pages in, and press Scan again. The 2 pages that came before it are saved."
 	if s.Problem != want {
 		t.Fatalf("problem %q, want %q", s.Problem, want)
 	}
@@ -534,6 +534,127 @@ func TestAgainKeepsTheScannerAndNeverDoubles(t *testing.T) {
 	}
 }
 
+// Two presses of Scan again are one scan, and both are given it.
+func TestAgainPressedTwiceStartsOneScan(t *testing.T) {
+	var g gated
+	h := setup(t, func(e scanbus.ESCL) scanbus.ESCL { g = gated{ESCL: e, gate: make(chan struct{})}; return g })
+
+	first, err := h.bus.Start(t.Context(), image)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	g.gate <- struct{}{} // the page
+	g.gate <- struct{}{} // and that there are no more
+	h.wait(t, first.ID)
+
+	var (
+		wg  sync.WaitGroup
+		got [2]scanbus.Scan
+		bad [2]error
+	)
+	for i := range got {
+		wg.Go(func() { got[i], bad[i] = h.bus.Again(t.Context(), first.ID) })
+	}
+	wg.Wait()
+
+	if bad[0] != nil || bad[1] != nil || got[0].ID != got[1].ID || got[0].ID == first.ID {
+		t.Fatalf("two presses: %+v, %v", got, bad)
+	}
+
+	close(g.gate)
+	h.wait(t, got[0].ID)
+
+	// That one over, the next press is a new scan.
+	third, err := h.bus.Again(t.Context(), first.ID)
+	if err != nil || third.ID == got[0].ID {
+		t.Fatalf("a later press: %+v, %v", third, err)
+	}
+
+	h.wait(t, third.ID)
+}
+
+// A scanner removed since is said in words that help on a scan's page, and
+// kept for it until the next press.
+func TestAgainOnAScannerRemoved(t *testing.T) {
+	h := setup(t, nil)
+
+	first, err := h.bus.Start(t.Context(), image)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h.wait(t, first.ID)
+
+	added := h.list.list
+	h.list.list = nil
+
+	const want = "The scanner this scan used isn't added any more. Press Scan something else, and choose another there."
+
+	_, err = h.bus.Again(t.Context(), first.ID)
+	invalid(t, err, want)
+
+	if s, _ := h.bus.Scan(first.ID); s.Refused != want {
+		t.Fatalf("kept %q", s.Refused)
+	}
+
+	h.list.list = added
+
+	second, err := h.bus.Again(t.Context(), first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h.wait(t, second.ID)
+
+	if s, _ := h.bus.Scan(first.ID); s.Refused != "" {
+		t.Fatalf("still kept %q", s.Refused)
+	}
+}
+
+// cancelling tells a test when a job is cancelled on the scanner.
+type cancelling struct {
+	scanbus.ESCL
+	cancelled func()
+}
+
+func (c cancelling) Cancel(ctx context.Context, j escl.Job) error {
+	c.cancelled()
+	return c.ESCL.Cancel(ctx, j)
+}
+
+// A scan whose folder can't be made isn't said to be over, which offers Scan
+// again, while its job is still being cancelled on the scanner.
+func TestAFolderThatCannotBeMadeIsSaidOnceTheScannerIsFree(t *testing.T) {
+	var h harness
+
+	states := make(chan scanbus.State, 1)
+	h = setup(t, func(e scanbus.ESCL) scanbus.ESCL {
+		return cancelling{ESCL: e, cancelled: func() { states <- h.bus.Recent()[0].State }}
+	})
+
+	file := filepath.Join(h.folder, "a file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	p := image
+	p.Folder = filepath.Join(file, "scans")
+
+	started, err := h.bus.Start(t.Context(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if s := h.wait(t, started.ID); s.State != scanbus.Failed {
+		t.Fatalf("over: %+v", s)
+	}
+
+	if st := <-states; st != scanbus.Scanning {
+		t.Errorf("the scan was %s before its job was cancelled", st)
+	}
+}
+
 func TestASecondScanInTheSameMinuteDoesNotReplaceTheFirst(t *testing.T) {
 	h := setup(t, nil)
 
@@ -604,7 +725,7 @@ func TestAScannerNowhereIsSaidToBeUnreachable(t *testing.T) {
 	h.list.list[0].URL = "http://127.0.0.1:1/eSCL"
 
 	_, err := h.bus.Start(t.Context(), image)
-	invalid(t, err, "Office can't be reached. Check that it is on and on the network, then press Image again.")
+	invalid(t, err, "Office can't be reached. Check that it is on and on the network, then press Scan again.")
 }
 
 func TestNoScannerAddedSaysWhereToAddOne(t *testing.T) {

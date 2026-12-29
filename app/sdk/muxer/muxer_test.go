@@ -849,12 +849,13 @@ func TestAChangeOnTheScanFormIsForThatScanOnly(t *testing.T) {
 
 // pressAgain presses Scan again on a finished scan's page. A scan is over a
 // moment before its scanner is free, which a person never sees and a test
-// does, so "already scanning" is pressed again.
+// does, so a press refused as "already scanning" is made again.
 func pressAgain(t *testing.T, f *fixture, id string) *httptest.ResponseRecorder {
 	t.Helper()
 
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if w := f.post(t, "/scans/"+id+"/again", url.Values{}); !strings.Contains(w.Body.String(), "is already scanning") {
+		w := f.post(t, "/scans/"+id+"/again", url.Values{})
+		if to := w.Header().Get("Location"); !strings.HasSuffix(to, "?refused=1") || !strings.Contains(f.get(t, to), "is already scanning") {
 			return w
 		}
 	}
@@ -929,10 +930,48 @@ func TestScanAgainRefusedKeepsTheButton(t *testing.T) {
 	waitScan(t, f, id)
 	srv.LoadFeeder(0)
 
+	// Sent to the scan's own page, so that a reload is only a reload.
 	w = pressAgain(t, f, id)
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "The feeder is empty.") ||
-		!strings.Contains(w.Body.String(), "/scans/"+id+"/again") {
-		t.Fatalf("an empty feeder: %d\n%s", w.Code, w.Body)
+	if to := w.Header().Get("Location"); w.Code != http.StatusSeeOther || to != "/scans/"+id+"?refused=1" {
+		t.Fatalf("an empty feeder: %d %s\n%s", w.Code, to, w.Body)
+	}
+
+	page := f.get(t, "/scans/"+id+"?refused=1")
+	if !strings.Contains(page, "The feeder is empty.") || !strings.Contains(page, "then press Scan again.") || !strings.Contains(page, "/scans/"+id+"/again") {
+		t.Errorf("the page after a refusal:\n%s", page)
+	}
+
+	if page := f.get(t, "/scans/"+id); strings.Contains(page, "The feeder is empty.") {
+		t.Error("a later visit to the scan still says the feeder is empty")
+	}
+}
+
+// Where loading the feeder starts a profile by itself, a feeder scan's page
+// says so instead of asking for the paper.
+func TestScanAgainSaysWhenTheFeederIsWatched(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t)
+	srv := addFake(t, f)
+	srv.LoadFeeder(1)
+
+	w := f.post(t, "/scans", scanForm("document"))
+	id := strings.TrimPrefix(w.Header().Get("Location"), "/scans/")
+	waitScan(t, f, id)
+
+	const load, watched = "Put the next pages in the feeder first.", "Putting paper in this feeder starts Document by itself"
+
+	if page := f.get(t, "/scans/"+id); !strings.Contains(page, load) || strings.Contains(page, watched) {
+		t.Errorf("a feeder nobody watches:\n%s", page)
+	}
+
+	if w := f.post(t, "/profiles/document", url.Values{"name": {"Document"}, "source": {"feeder-both-sides"}, "color": {"grey"}, "resolution": {"300"},
+		"makes": {"pictures"}, "start_when_loaded": {"on"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("saving: %d\n%s", w.Code, w.Body)
+	}
+
+	if page := f.get(t, "/scans/"+id); strings.Contains(page, load) || !strings.Contains(page, watched) {
+		t.Errorf("a watched feeder:\n%s", page)
 	}
 }
 
