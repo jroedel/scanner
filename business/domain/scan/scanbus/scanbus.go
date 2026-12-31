@@ -129,12 +129,18 @@ type Scan struct {
 	Scanner string // the scanner's name
 	Folder  string // where its files go
 
+	// Settings is what it was started with, for Again: the form's, which
+	// may differ from the saved profile's, on the scanner it really used,
+	// so that a default changed since doesn't send the repeat elsewhere.
+	Settings profilebus.Profile
+
 	State   State
 	Step    Step     // while scanning: what it is doing
 	Pages   int      // received so far
 	Files   []string // the files made, once it is over
 	Problem string   // why it failed, in a sentence
 	Notes   []string // where it differed from the preset
+	Refused string   // why the last Again didn't start, in a sentence
 
 	Started, Finished time.Time
 }
@@ -152,6 +158,15 @@ type Business struct {
 type running struct {
 	scan   Scan
 	cancel context.CancelFunc
+	repeat *repeat // the last Again, nil before the first
+}
+
+// repeat is one Again. done is closed once the scanner has accepted the job
+// or refused it; id and err are set by then, and not read before.
+type repeat struct {
+	done chan struct{}
+	id   string
+	err  error
 }
 
 // keep is how many scans the program remembers, for the Scan page's "last
@@ -235,11 +250,15 @@ func (b *Business) Start(ctx context.Context, p profilebus.Profile) (Scan, error
 		return Scan{}, err
 	}
 
+	settings := p
+	settings.Scanner = s.ID
+	settings.Languages = slices.Clone(p.Languages)
+
 	runCtx, cancel := context.WithCancel(ctx)
 	r := &running{
 		scan: Scan{
 			ID: strings.ToLower(rand.Text()[:10]), Profile: p.Name, Scanner: s.Name, Folder: cmp.Or(p.Folder, b.cfg.Folder),
-			State: Scanning, Notes: notes, Started: b.cfg.Now(),
+			Settings: settings, State: Scanning, Notes: notes, Started: b.cfg.Now(),
 		},
 		cancel: cancel,
 	}
@@ -263,6 +282,89 @@ func (b *Business) Start(ctx context.Context, p profilebus.Profile) (Scan, error
 	}()
 
 	return snapshot, nil
+}
+
+// Again starts a new scan with exactly the settings scan id was started
+// with, however that one ended, and even if its profile was changed or
+// deleted since: the next page on the glass, or the next pile in the feeder.
+// It makes files of its own; the first scan's are left as they are.
+//
+// Pressed twice, it starts one scan and gives both presses that one: the
+// browser shows only the second press's answer, and "already scanning" would
+// hide the scan the first had started. Pressed on a scan still running (a
+// page left open in another tab), it starts nothing and gives that scan.
+//
+// A refusal is kept on the scan (Refused), for its page to show.
+func (b *Business) Again(ctx context.Context, id string) (Scan, error) {
+	b.mu.Lock()
+
+	r, ok := b.scans[id]
+	if !ok {
+		b.mu.Unlock()
+		return Scan{}, ErrNotFound
+	}
+
+	if r.scan.State == Scanning {
+		b.mu.Unlock()
+		return b.Scan(id)
+	}
+
+	if rep := r.repeat; rep != nil && b.going(rep) {
+		b.mu.Unlock()
+		<-rep.done
+
+		if rep.err != nil {
+			return Scan{}, rep.err
+		}
+
+		return b.Scan(rep.id)
+	}
+
+	rep := &repeat{done: make(chan struct{})}
+	r.repeat = rep
+	r.scan.Refused = ""
+	settings := r.scan.Settings
+	b.mu.Unlock()
+
+	defer close(rep.done)
+
+	s, err := b.startAgain(ctx, settings)
+	rep.id, rep.err = s.ID, err
+
+	if err != nil {
+		sentence := "Scanner couldn't start the scan: " + err.Error()
+		if inv, ok := errors.AsType[Invalid](err); ok {
+			sentence = inv.Sentence
+		}
+
+		b.update(r, func(s *Scan) { s.Refused = sentence })
+	}
+
+	return s, err
+}
+
+// going reports whether a repeat is starting, or its scan running. b.mu is
+// held.
+func (b *Business) going(rep *repeat) bool {
+	select {
+	case <-rep.done:
+	default:
+		return true
+	}
+
+	r, ok := b.scans[rep.id]
+
+	return ok && r.scan.State == Scanning
+}
+
+// startAgain is Start for a repeat, whose scanner no profile can change: one
+// removed since is said in words that help here.
+func (b *Business) startAgain(ctx context.Context, p profilebus.Profile) (Scan, error) {
+	if _, err := b.cfg.Scanners.Scanner(p.Scanner); errors.Is(err, scannerbus.ErrNotFound) {
+		return Scan{}, Invalid{"The scanner this scan used isn't added any more. Press Scan something else, and choose another there."}
+	}
+
+	return b.Start(ctx, p)
 }
 
 // scanner is the scanner asked for, or the default.
@@ -303,7 +405,7 @@ func (b *Business) begin(ctx context.Context, s scannerbus.Scanner, p profilebus
 	}
 
 	if err != nil {
-		return s, escl.Settings{}, nil, escl.Job{}, b.words(err, s, p)
+		return s, escl.Settings{}, nil, escl.Job{}, b.words(err, s)
 	}
 
 	set, notes, err := choose(caps, p)
@@ -317,11 +419,11 @@ func (b *Business) begin(ctx context.Context, s scannerbus.Scanner, p profilebus
 		if st, err := b.cfg.ESCL.Status(ctx, s.ESCL()); err == nil {
 			switch st.ADF {
 			case escl.ADFEmpty, escl.ADFProcessing:
-				return s, set, nil, escl.Job{}, Invalid{"The feeder is empty. Put the pages in " + s.Name + "'s feeder, then press " + p.Name + " again."}
+				return s, set, nil, escl.Job{}, Invalid{"The feeder is empty. Put the pages in " + s.Name + "'s feeder, then press Scan again."}
 			case escl.ADFJam:
-				return s, set, nil, escl.Job{}, Invalid{"Paper is jammed in " + s.Name + "'s feeder. Clear it, then press " + p.Name + " again."}
+				return s, set, nil, escl.Job{}, Invalid{"Paper is jammed in " + s.Name + "'s feeder. Clear it, then press Scan again."}
 			case escl.ADFDoorOpen:
-				return s, set, nil, escl.Job{}, Invalid{s.Name + "'s feeder cover is open. Close it, then press " + p.Name + " again."}
+				return s, set, nil, escl.Job{}, Invalid{s.Name + "'s feeder cover is open. Close it, then press Scan again."}
 			}
 		}
 	}
@@ -337,13 +439,13 @@ func (b *Business) begin(ctx context.Context, s scannerbus.Scanner, p profilebus
 
 		select {
 		case <-ctx.Done():
-			return s, set, nil, escl.Job{}, b.words(ctx.Err(), s, p)
+			return s, set, nil, escl.Job{}, b.words(ctx.Err(), s)
 		case <-time.After(b.cfg.Wake):
 		}
 	}
 
 	if err != nil {
-		return s, set, nil, escl.Job{}, b.words(err, s, p)
+		return s, set, nil, escl.Job{}, b.words(err, s)
 	}
 
 	return s, set, notes, job, nil
@@ -366,8 +468,10 @@ func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p prof
 	}()
 
 	if err := os.MkdirAll(folder, 0o755); err != nil {
-		b.finish(r, Failed, nil, "Scanner couldn't make the folder "+folder+": "+err.Error()+".")
+		// The job first: a scan said to be over offers Scan again, which
+		// the scanner must be free for.
 		b.cancelJob(job)
+		b.finish(r, Failed, nil, "Scanner couldn't make the folder "+folder+": "+err.Error()+".")
 		return
 	}
 
@@ -382,7 +486,7 @@ func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p prof
 
 		case errors.Is(err, escl.ErrNoMorePages):
 			if len(parts) == 0 {
-				b.finish(r, Failed, nil, "The scanner gave no pages. If the paper is in the feeder, press "+p.Name+" again.")
+				b.finish(r, Failed, nil, "The scanner gave no pages. If the paper is in the feeder, press Scan again.")
 				return
 			}
 
@@ -408,7 +512,7 @@ func (b *Business) collect(ctx context.Context, r *running, job escl.Job, p prof
 
 		default:
 			// Stopped half way: keep what came, and say why it stopped.
-			problem := b.stopped(err, job, len(parts), p)
+			problem := b.stopped(err, job, len(parts))
 			b.cancelJob(job)
 
 			var files []string
@@ -577,7 +681,7 @@ func (b *Business) leaveOutBlank(ctx context.Context, r *running, parts []part, 
 	case len(kept) == 0:
 		n := "Every page looked blank, so all were kept."
 		if p.Source != profilebus.FeederBothSides {
-			n = "Every page looked blank, so all were kept. If the paper went in the other way up, turn it over and press " + p.Name + " again."
+			n = "Every page looked blank, so all were kept. If the paper went in the other way up, turn it over and press Scan again."
 		}
 
 		b.note(r, n)
@@ -766,7 +870,7 @@ func cleanName(name string) string {
 
 // stopped is why a scan stopped half way, in words: the scanner's status
 // says a jam, or the connection's error does.
-func (b *Business) stopped(err error, job escl.Job, got int, p profilebus.Profile) string {
+func (b *Business) stopped(err error, job escl.Job, got int) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -776,7 +880,7 @@ func (b *Business) stopped(err error, job escl.Job, got int, p profilebus.Profil
 	}
 
 	if st, serr := b.cfg.ESCL.Status(ctx, job.Scanner); serr == nil && st.ADF == escl.ADFJam {
-		return fmt.Sprintf("Paper jammed in the feeder after page %d. Clear it, put the rest of the pages in, and press %s again.%s", got, p.Name, came)
+		return fmt.Sprintf("Paper jammed in the feeder after page %d. Clear it, put the rest of the pages in, and press Scan again.%s", got, came)
 	}
 
 	return "The scan stopped: " + sentence(err) + came
@@ -793,15 +897,18 @@ func (b *Business) cancelJob(job escl.Job) {
 	}
 }
 
-// words is an error before the first page, as a person should read it.
-func (b *Business) words(err error, s scannerbus.Scanner, p profilebus.Profile) error {
+// words is an error before the first page, as a person should read it. Like
+// every sentence here that asks for another try it says "press Scan again",
+// which is right on both pages it is shown on: the form's button is Scan, and
+// a finished scan's is Scan again.
+func (b *Business) words(err error, s scannerbus.Scanner) error {
 	switch {
 	case isA[escl.PinChanged](err), errors.Is(err, escl.ErrNotPinned):
 		return Invalid{s.Name + "'s identity changed since it was added. Look at it in Scanners before scanning."}
 	case isA[escl.Busy](err):
-		return Invalid{s.Name + " is busy: someone may be using it at its panel. Press " + p.Name + " again when it's free."}
+		return Invalid{s.Name + " is busy: someone may be using it at its panel. Press Scan again when it's free."}
 	case isA[escl.Unreachable](err), errors.Is(err, context.DeadlineExceeded):
-		return Invalid{s.Name + " can't be reached. Check that it is on and on the network, then press " + p.Name + " again."}
+		return Invalid{s.Name + " can't be reached. Check that it is on and on the network, then press Scan again."}
 	}
 
 	return Invalid{s.Name + " didn't scan: " + sentence(err)}
